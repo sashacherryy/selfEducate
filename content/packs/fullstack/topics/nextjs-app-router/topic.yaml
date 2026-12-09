@@ -1,0 +1,397 @@
+id: nextjs-app-router
+title: Next.js App Router
+level: junior
+area: frontend
+summary: Файлова маршрутизація, серверні та клієнтські компоненти, params, notFound/redirect, Route Handlers і middleware.
+prerequisites: [react-basics]
+tags: [nextjs]
+estimatedHours: 3.5
+cheatsheet:
+  - "Файл `page.tsx` робить сегмент маршрутом; `[id]` — динамічний, `(group)` — без URL."
+  - "Компоненти в app/ серверні за замовчуванням; `'use client'` — для стану й подій."
+  - "`params` і `searchParams` — проміси: `const { id } = await params`."
+  - "`notFound()` і `redirect()` кидають виняток — не ловіть їх у try/catch."
+  - "Route Handler: `export async function GET(req)` у `route.ts`."
+  - "Middleware виконується до маршруту; обмежуйте `config.matcher`."
+cards:
+  - q: Які компоненти в App Router за замовчуванням?
+    a: Серверні. Клієнтські позначаються директивою 'use client'.
+  - q: Що дає серверний компонент?
+    a: Може бути async і читати дані напряму на сервері, його код не потрапляє в JS-бандл браузера.
+  - q: Як отримати динамічний параметр сторінки в Next 15+?
+    a: params — проміс, тож const { id } = await params.
+  - q: Що робить група маршрутів (shop)?
+    a: Групує файли й лейаути, не додаючи сегмент до URL.
+  - q: Чим layout відрізняється від template?
+    a: layout зберігає стан і не перемонтовується між сторінками; template створюється заново при кожній навігації.
+  - q: Навіщо config.matcher у middleware?
+    a: Щоб middleware виконувався лише для потрібних шляхів, а не для кожного запиту (статики, картинок).
+tasks:
+  - id: next-server-default
+    order: 1
+    type: quiz
+    title: Тип компонента за замовчуванням
+    difficulty: 1
+    required: true
+    prompt: Файл `app/products/page.tsx` без директив. Який це компонент?
+    options: ["Клієнтський", "Серверний", "Статичний HTML без React", "Edge-функція"]
+    answer: [1]
+  - id: next-hierarchy
+    order: 2
+    type: order
+    title: Ієрархія файлів сегмента
+    difficulty: 2
+    prompt: Розставте спеціальні файли сегмента від зовнішнього до внутрішнього, як Next вкладає їх одне в одне.
+    items:
+      - layout.tsx
+      - template.tsx
+      - error.tsx
+      - loading.tsx
+      - not-found.tsx
+      - page.tsx
+  - id: next-route-from-file
+    variants: [{"routeFromFile":"urlFromFile"},{"routeFromFile":"pathForFile"}]
+    order: 3
+    type: code
+    language: ts
+    title: Шлях файлу → URL
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть `routeFromFile(file: string): string | null`, що перетворює шлях до сторінки App Router на шаблон URL:
+      - `app/page.tsx` → `/`; `app/blog/[slug]/page.tsx` → `/blog/:slug`;
+      - `app/docs/[...path]/page.tsx` → `/docs/*path`;
+      - групи `(shop)` прибираються: `app/(shop)/cart/page.tsx` → `/cart`;
+      - файли, що не є `page.tsx`, → `null`.
+    starter: |
+      export function routeFromFile(file: string): string | null {
+        return file.replace('app', '').replace('/page.tsx', '');
+      }
+    solution: |
+      export function routeFromFile(file: string): string | null {
+        const parts = file.split('/');
+        if (parts[0] !== 'app' || parts.at(-1) !== 'page.tsx') return null;
+        const segments = parts
+          .slice(1, -1)
+          .filter((s) => !/^\(.+\)$/.test(s))
+          .map((s) => s.replace(/^\[\.\.\.(.+)\]$/, '*$1').replace(/^\[(.+)\]$/, ':$1'));
+        return `/${segments.join('/')}`;
+      }
+    tests: |
+      import { routeFromFile } from './solution';
+
+      test.each([
+        ['app/page.tsx', '/'],
+        ['app/blog/[slug]/page.tsx', '/blog/:slug'],
+        ['app/docs/[...path]/page.tsx', '/docs/*path'],
+        ['app/(shop)/cart/page.tsx', '/cart'],
+        ['app/(admin)/users/[id]/edit/page.tsx', '/users/:id/edit'],
+      ])('%s → %s', (file, url) => {
+        expect(routeFromFile(file)).toBe(url);
+      });
+      test('не сторінка → null', () => {
+        expect(routeFromFile('app/blog/layout.tsx')).toBeNull();
+        expect(routeFromFile('app/api/users/route.ts')).toBeNull();
+      });
+  - id: next-use-client
+    order: 4
+    type: quiz
+    title: Коли потрібен 'use client'
+    difficulty: 2
+    prompt: Яким компонентам потрібна директива 'use client'? (кілька відповідей)
+    options:
+      - Список статей, що читає дані з БД
+      - Кнопка «Подобається» з useState
+      - Футер зі статичним текстом
+      - Поле пошуку з onChange
+      - Компонент, що використовує window.localStorage
+    answer: [1, 3, 4]
+  - id: next-product-page
+    variants: [{"getProduct":"fetchProduct"},{"getProduct":"loadProduct"}]
+    order: 5
+    type: code
+    language: tsx
+    title: Async-сторінка з notFound
+    difficulty: 3
+    required: true
+    prompt: |
+      Напишіть серверну сторінку `export default async function ProductPage({ params })`, де `params: Promise<{ id: string }>`.
+      Знайдіть товар через `await getProduct(id)` (уже є у файлі). Якщо немає — викличте `notFound()` з `next/navigation`.
+      Інакше поверніть `<article>` з `<h1>` назвою і `<p>` ціною у форматі `Ціна: 120 грн`.
+    starter: |
+      const products: Record<string, { name: string; price: number }> = {
+        '1': { name: 'Кава', price: 120 },
+        '2': { name: 'Чай', price: 80 },
+      };
+      export async function getProduct(id: string) {
+        return products[id] ?? null;
+      }
+
+      export default function ProductPage({ params }: { params: Promise<{ id: string }> }) {
+        return <article>TODO</article>;
+      }
+    solution: |
+      import { notFound } from 'next/navigation';
+
+      const products: Record<string, { name: string; price: number }> = {
+        '1': { name: 'Кава', price: 120 },
+        '2': { name: 'Чай', price: 80 },
+      };
+      export async function getProduct(id: string) {
+        return products[id] ?? null;
+      }
+
+      export default async function ProductPage({ params }: { params: Promise<{ id: string }> }) {
+        const { id } = await params;
+        const product = await getProduct(id);
+        if (!product) notFound();
+        return (
+          <article>
+            <h1>{product.name}</h1>
+            <p>Ціна: {product.price} грн</p>
+          </article>
+        );
+      }
+    tests: |
+      import { renderServer, textOf } from 'learn:next';
+      import { isNotFoundError } from 'next/navigation';
+      import ProductPage from './solution';
+
+      test('рендерить товар', async () => {
+        const html = await renderServer(<ProductPage params={Promise.resolve({ id: '1' })} />);
+        expect(html).toContain('<h1>Кава</h1>');
+        expect(textOf(html)).toContain('Ціна: 120 грн');
+      });
+      test('невідомий id → notFound()', async () => {
+        let error: unknown;
+        try {
+          await renderServer(<ProductPage params={Promise.resolve({ id: '404' })} />);
+        } catch (e) {
+          error = e;
+        }
+        expect(isNotFoundError(error)).toBe(true);
+      });
+  - id: next-nav-link
+    variants: [{"NavLink":"MenuLink"},{"NavLink":"ActiveLink"}]
+    order: 6
+    type: code
+    language: tsx
+    title: Активне посилання в навігації
+    difficulty: 3
+    prompt: |
+      Клієнтський компонент `NavLink({ href, children })`: посилання `next/link`, якому для активного маршруту додається `aria-current="page"` і клас `active`.
+      Активне, якщо `usePathname()` дорівнює `href` або починається з `href + '/'` (для `/` — лише точний збіг).
+    starter: |
+      'use client';
+      import Link from 'next/link';
+
+      export function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
+        return <Link href={href}>{children}</Link>;
+      }
+    solution: |
+      'use client';
+      import Link from 'next/link';
+      import { usePathname } from 'next/navigation';
+
+      export function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
+        const pathname = usePathname();
+        const active = href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+        return (
+          <Link href={href} aria-current={active ? 'page' : undefined} className={active ? 'active' : undefined}>
+            {children}
+          </Link>
+        );
+      }
+    tests: |
+      import { render, screen } from '@testing-library/react';
+      import { setNavigation } from 'learn:next';
+      import { NavLink } from './solution';
+
+      const nav = () =>
+        render(
+          <nav>
+            <NavLink href="/">Головна</NavLink>
+            <NavLink href="/blog">Блог</NavLink>
+          </nav>,
+        );
+      test('вкладений шлях підсвічує розділ', () => {
+        setNavigation({ pathname: '/blog/hello' });
+        nav();
+        expect(screen.getByRole('link', { name: 'Блог' })).toHaveAttribute('aria-current', 'page');
+        expect(screen.getByRole('link', { name: 'Блог' })).toHaveClass('active');
+        expect(screen.getByRole('link', { name: 'Головна' })).not.toHaveAttribute('aria-current');
+      });
+      test('головна — лише точний збіг', () => {
+        setNavigation({ pathname: '/' });
+        nav();
+        expect(screen.getByRole('link', { name: 'Головна' })).toHaveAttribute('aria-current', 'page');
+        expect(screen.getByRole('link', { name: 'Блог' })).not.toHaveAttribute('aria-current');
+      });
+  - id: next-route-handler
+    order: 7
+    type: code
+    language: ts
+    title: Route Handler з пошуком
+    difficulty: 3
+    required: true
+    prompt: |
+      Файл `app/api/products/route.ts`. Напишіть `GET(req: NextRequest)`: бере `q` з `req.nextUrl.searchParams` і повертає `NextResponse.json` з товарами, у назві яких є `q` (без урахування регістру; без `q` — усі).
+      `POST(req)`: тіло `{ name, price }`; якщо `name` порожнє або `price` не додатне число → 400 з `{ error: 'invalid product' }`, інакше додає товар і повертає його з 201.
+    starter: |
+      import { NextRequest, NextResponse } from 'next/server';
+
+      const products = [{ name: 'Кава мелена' }, { name: 'Чай зелений' }, { name: 'Кава в зернах' }] as { name: string; price?: number }[];
+
+      export async function GET(req: NextRequest) {
+        return NextResponse.json([]);
+      }
+    solution: |
+      import { NextRequest, NextResponse } from 'next/server';
+
+      const products = [{ name: 'Кава мелена' }, { name: 'Чай зелений' }, { name: 'Кава в зернах' }] as { name: string; price?: number }[];
+
+      export async function GET(req: NextRequest) {
+        const q = (req.nextUrl.searchParams.get('q') ?? '').toLowerCase();
+        return NextResponse.json(q ? products.filter((p) => p.name.toLowerCase().includes(q)) : products);
+      }
+
+      export async function POST(req: NextRequest) {
+        const body = (await req.json().catch(() => null)) as { name?: unknown; price?: unknown } | null;
+        if (!body || typeof body.name !== 'string' || !body.name.trim() || typeof body.price !== 'number' || body.price <= 0) {
+          return NextResponse.json({ error: 'invalid product' }, { status: 400 });
+        }
+        const product = { name: body.name, price: body.price };
+        products.push(product);
+        return NextResponse.json(product, { status: 201 });
+      }
+    tests: |
+      import { NextRequest } from 'next/server';
+      import { GET, POST } from './solution';
+
+      test('GET з пошуком без урахування регістру', async () => {
+        const res = await GET(new NextRequest('/api/products?q=КАВА'));
+        expect(await res.json()).toEqual([{ name: 'Кава мелена' }, { name: 'Кава в зернах' }]);
+      });
+      test('GET без q — усі товари', async () => {
+        expect((await (await GET(new NextRequest('/api/products'))).json()).length).toBe(3);
+      });
+      test('POST валідує тіло', async () => {
+        const res = await POST(new NextRequest('/api/products', { method: 'POST', body: JSON.stringify({ name: '', price: 10 }) }));
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: 'invalid product' });
+      });
+      test('POST створює товар', async () => {
+        const res = await POST(new NextRequest('/api/products', { method: 'POST', body: JSON.stringify({ name: 'Какао', price: 95 }) }));
+        expect(res.status).toBe(201);
+        expect(await res.json()).toEqual({ name: 'Какао', price: 95 });
+      });
+  - id: next-middleware
+    order: 8
+    type: code
+    language: ts
+    title: Middleware для приватних сторінок
+    difficulty: 4
+    prompt: |
+      Напишіть `middleware(req: NextRequest)`: для шляхів `/dashboard` і глибше без cookie `session` — редирект на `/login?from=<початковий шлях>`;
+      з cookie — `NextResponse.next()`. Експортуйте також `config` з `matcher: ['/dashboard/:path*']`.
+    starter: |
+      import { NextRequest, NextResponse } from 'next/server';
+
+      export function middleware(req: NextRequest) {
+        return NextResponse.next();
+      }
+    solution: |
+      import { NextRequest, NextResponse } from 'next/server';
+
+      export function middleware(req: NextRequest) {
+        if (!req.cookies.has('session')) {
+          const url = new URL('/login', req.url);
+          url.searchParams.set('from', req.nextUrl.pathname);
+          return NextResponse.redirect(url);
+        }
+        return NextResponse.next();
+      }
+
+      export const config = { matcher: ['/dashboard/:path*'] };
+    tests: |
+      import { NextRequest } from 'next/server';
+      import { config, middleware } from './solution';
+
+      test('без сесії — редирект на /login з from', () => {
+        const res = middleware(new NextRequest('http://localhost/dashboard/settings'));
+        expect([307, 308]).toContain(res.status);
+        const location = new URL(res.headers.get('location')!);
+        expect(location.pathname).toBe('/login');
+        expect(location.searchParams.get('from')).toBe('/dashboard/settings');
+      });
+      test('із сесією — пропускає', () => {
+        const res = middleware(new NextRequest('http://localhost/dashboard', { headers: { cookie: 'session=abc' } }));
+        expect(res.headers.get('x-middleware-next')).toBe('1');
+      });
+      test('matcher обмежує шляхи', () => {
+        expect(config.matcher).toEqual(['/dashboard/:path*']);
+      });
+  - id: next-metadata
+    order: 9
+    type: code
+    language: ts
+    title: generateMetadata і generateStaticParams
+    difficulty: 4
+    prompt: |
+      Для сторінки статті `app/blog/[slug]/page.tsx` напишіть:
+      - `generateStaticParams()` → масив `{ slug }` для всіх статей (щоб Next зібрав їх статично);
+      - `generateMetadata({ params })` (params — проміс) → `{ title: '<назва> | Блог', description: <опис> }`, а для невідомої статті `{ title: 'Статтю не знайдено' }`.
+    starter: |
+      const posts = [
+        { slug: 'react-19', title: 'Що нового в React 19', excerpt: 'Actions, use і компілятор' },
+        { slug: 'next-cache', title: 'Кеш у Next.js', excerpt: 'Як працює use cache' },
+      ];
+
+      export async function generateStaticParams() {
+        return [];
+      }
+
+      export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
+        return {};
+      }
+    solution: |
+      const posts = [
+        { slug: 'react-19', title: 'Що нового в React 19', excerpt: 'Actions, use і компілятор' },
+        { slug: 'next-cache', title: 'Кеш у Next.js', excerpt: 'Як працює use cache' },
+      ];
+
+      export async function generateStaticParams() {
+        return posts.map((p) => ({ slug: p.slug }));
+      }
+
+      export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
+        const { slug } = await params;
+        const post = posts.find((p) => p.slug === slug);
+        if (!post) return { title: 'Статтю не знайдено' };
+        return { title: `${post.title} | Блог`, description: post.excerpt };
+      }
+    tests: |
+      import { generateMetadata, generateStaticParams } from './solution';
+
+      test('статичні параметри для всіх статей', async () => {
+        expect(await generateStaticParams()).toEqual([{ slug: 'react-19' }, { slug: 'next-cache' }]);
+      });
+      test('метадані статті', async () => {
+        expect(await generateMetadata({ params: Promise.resolve({ slug: 'next-cache' }) })).toEqual({
+          title: 'Кеш у Next.js | Блог',
+          description: 'Як працює use cache',
+        });
+      });
+      test('невідома стаття', async () => {
+        expect(await generateMetadata({ params: Promise.resolve({ slug: 'x' }) })).toEqual({ title: 'Статтю не знайдено' });
+      });
+  - id: next-in-project
+    order: 10
+    type: open
+    title: Межа клієнта у своєму проєкті
+    difficulty: 4
+    prompt: Перегляньте структуру app/ свого Next-проєкту (або створіть невеликий).
+    checklist:
+      - Знайшов компоненти з 'use client', яким він не потрібен, і зробив їх серверними
+      - Для динамічних сторінок є not-found.tsx і generateMetadata
+      - Завантаження даних перенесено з useEffect у серверні компоненти, де це можливо

@@ -1,0 +1,395 @@
+id: nextjs-data
+title: "Next.js: дані, Server Actions, кеш"
+level: middle
+area: frontend
+summary: Паралельне завантаження, Server Actions з валідацією, теги кешу, ревалідація і стан форм.
+prerequisites: [nextjs-app-router, http-rest]
+tags: [nextjs]
+estimatedHours: 3.5
+cheatsheet:
+  - "Читають дані серверні компоненти; змінюють — Server Actions."
+  - "Незалежні запити — `Promise.all`; повільні блоки — `<Suspense>`."
+  - "У дії: валідація (zod) → права доступу → запис → ревалідація."
+  - "`revalidatePath` для сторінки, `revalidateTag`/`updateTag` для даних з тегом."
+  - "Кешуйте спільне, не кешуйте персональне."
+  - "`useActionState` дає результат дії і `pending` для форми."
+cards:
+  - q: Що таке Server Action?
+    a: Асинхронна функція з 'use server', що виконується на сервері і викликається з форми чи клієнтського коду.
+  - q: Що зробити після мутації в Server Action, щоб сторінка показала нові дані?
+    a: Викликати revalidatePath для сторінки або revalidateTag/updateTag для тегів змінених даних.
+  - q: Чому Server Action треба валідувати, хоча форма вже має required?
+    a: Дію можна викликати напряму HTTP-запитом; клієнтській перевірці довіряти не можна.
+  - q: Що таке водоспад запитів?
+    a: Послідовні незалежні запити, коли кожен чекає попередній; лікується Promise.all або Suspense.
+  - q: Що повертає useActionState?
+    a: Поточний стан (результат останнього виклику дії), функцію-дію для форми і прапорець pending.
+  - q: Що робить cookies() з кешуванням сторінки?
+    a: Робить рендер динамічним, бо результат залежить від конкретного запиту.
+tasks:
+  - id: data-where-fetch
+    order: 1
+    type: quiz
+    title: Де завантажувати дані
+    difficulty: 2
+    required: true
+    prompt: Сторінка каталогу в App Router показує список товарів з БД. Найкращий спосіб завантажити дані?
+    options:
+      - useEffect + fetch у клієнтському компоненті
+      - Напряму в async серверному компоненті сторінки
+      - Окремий Route Handler і fetch до нього з сервера
+      - getServerSideProps
+    answer: [1]
+    explanation: Серверний компонент може читати дані напряму; окремий API-виклик із сервера до самого себе — зайвий стрибок мережею.
+  - id: data-parallel
+    variants: [{"loadDashboard":"getDashboard"},{"loadDashboard":"fetchDashboard"}]
+    order: 2
+    type: code
+    language: ts
+    title: Прибрати водоспад
+    difficulty: 2
+    prompt: |
+      `loadDashboard(api)` завантажує користувача, замовлення і рекомендації послідовно. Вони незалежні — зробіть паралельно і поверніть `{ user, orders, recommendations }`.
+    starter: |
+      type Api = { user(): Promise<unknown>; orders(): Promise<unknown[]>; recommendations(): Promise<unknown[]> };
+
+      export async function loadDashboard(api: Api) {
+        const user = await api.user();
+        const orders = await api.orders();
+        const recommendations = await api.recommendations();
+        return { user, orders, recommendations };
+      }
+    solution: |
+      type Api = { user(): Promise<unknown>; orders(): Promise<unknown[]>; recommendations(): Promise<unknown[]> };
+
+      export async function loadDashboard(api: Api) {
+        const [user, orders, recommendations] = await Promise.all([api.user(), api.orders(), api.recommendations()]);
+        return { user, orders, recommendations };
+      }
+    tests: |
+      import { loadDashboard } from './solution';
+
+      const slow = <T,>(v: T) => () => new Promise<T>((r) => setTimeout(() => r(v), 100));
+      const api = { user: slow({ id: 1 }), orders: slow([1, 2]), recommendations: slow(['a']) };
+
+      test('повертає всі дані', async () => {
+        expect(await loadDashboard(api)).toEqual({ user: { id: 1 }, orders: [1, 2], recommendations: ['a'] });
+      });
+      test('паралельно: ~100 мс, а не 300', async () => {
+        const t = Date.now();
+        await loadDashboard(api);
+        expect(Date.now() - t).toBeLessThan(220);
+      });
+  - id: data-action-order
+    order: 3
+    type: order
+    title: Кроки Server Action
+    difficulty: 2
+    prompt: Розставте кроки надійної Server Action для створення коментаря.
+    items:
+      - Отримати FormData з форми
+      - Перевірити дані схемою (zod)
+      - Перевірити, що користувач автентифікований і має право коментувати
+      - Записати коментар у БД
+      - Ревалідувати сторінку або тег коментарів
+      - Повернути результат або виконати redirect
+  - id: data-create-action
+    variants: [{"createTodo":"addTodo"},{"createTodo":"saveTodo"}]
+    order: 4
+    type: code
+    language: ts
+    title: Server Action з валідацією
+    difficulty: 3
+    required: true
+    prompt: |
+      Напишіть `createTodo(prevState, formData)` (сигнатура для `useActionState`), з `'use server'` на початку файлу:
+      - перевірте `title` схемою zod: рядок 3–100 символів після `trim()`;
+      - при помилці поверніть `{ ok: false, errors: { title: '<повідомлення>' } }` і **нічого не записуйте**;
+      - інакше додайте в `db.todos` обʼєкт `{ id, title }`, викличте `revalidatePath('/todos')` і поверніть `{ ok: true, errors: {} }`.
+    starter: |
+      'use server';
+      import { revalidatePath } from 'next/cache';
+      import { z } from 'zod';
+
+      export const db = { todos: [] as { id: number; title: string }[] };
+
+      export async function createTodo(prevState: unknown, formData: FormData) {
+        db.todos.push({ id: db.todos.length + 1, title: String(formData.get('title')) });
+        return { ok: true, errors: {} };
+      }
+    solution: |
+      'use server';
+      import { revalidatePath } from 'next/cache';
+      import { z } from 'zod';
+
+      export const db = { todos: [] as { id: number; title: string }[] };
+
+      const Schema = z.object({ title: z.string().trim().min(3, 'Щонайменше 3 символи').max(100, 'Не більше 100 символів') });
+
+      export async function createTodo(prevState: unknown, formData: FormData) {
+        const parsed = Schema.safeParse({ title: formData.get('title') });
+        if (!parsed.success) {
+          return { ok: false, errors: { title: parsed.error.issues[0]?.message ?? 'Невірне значення' } };
+        }
+        db.todos.push({ id: db.todos.length + 1, title: parsed.data.title });
+        revalidatePath('/todos');
+        return { ok: true, errors: {} };
+      }
+    tests: |
+      import { cacheCalls } from 'learn:next';
+      import { createTodo, db } from './solution';
+
+      const form = (title: string) => {
+        const f = new FormData();
+        f.set('title', title);
+        return f;
+      };
+      test('коротка назва — помилка, без запису і ревалідації', async () => {
+        const res = await createTodo(null, form(' a '));
+        expect(res.ok).toBe(false);
+        expect(typeof res.errors.title).toBe('string');
+        expect(db.todos).toHaveLength(0);
+        expect(cacheCalls.paths).toEqual([]);
+      });
+      test('валідна назва — запис, trim і ревалідація', async () => {
+        const res = await createTodo(null, form('  Вивчити Server Actions  '));
+        expect(res).toEqual({ ok: true, errors: {} });
+        expect(db.todos.at(-1)?.title).toBe('Вивчити Server Actions');
+        expect(cacheCalls.paths).toContain('/todos');
+      });
+      test('відсутнє поле title', async () => {
+        expect((await createTodo(null, new FormData())).ok).toBe(false);
+      });
+  - id: data-cache-tags
+    variants: [{"getProducts":"listProducts","addProduct":"createProduct"},{"getProducts":"loadProducts","addProduct":"insertProduct"}]
+    order: 5
+    type: code
+    language: ts
+    title: Кеш з тегами
+    difficulty: 3
+    prompt: |
+      Обгорніть `fetchProducts` у `unstable_cache` з ключем `['products']` і тегом `products`, експортуйте як `getProducts`.
+      Напишіть `addProduct(name)`: додає в `source` і викликає `revalidateTag('products')`.
+      Тести перевірять, що повторні виклики `getProducts` не ходять у джерело, а після `addProduct` дані оновлюються.
+    starter: |
+      import { revalidateTag, unstable_cache } from 'next/cache';
+
+      export const source = { calls: 0, items: ['Кава'] };
+
+      async function fetchProducts() {
+        source.calls++;
+        return [...source.items];
+      }
+
+      export const getProducts = fetchProducts;
+
+      export async function addProduct(name: string) {
+        source.items.push(name);
+      }
+    solution: |
+      import { revalidateTag, unstable_cache } from 'next/cache';
+
+      export const source = { calls: 0, items: ['Кава'] };
+
+      async function fetchProducts() {
+        source.calls++;
+        return [...source.items];
+      }
+
+      export const getProducts = unstable_cache(fetchProducts, ['products'], { tags: ['products'] });
+
+      export async function addProduct(name: string) {
+        source.items.push(name);
+        revalidateTag('products');
+      }
+    tests: |
+      import { addProduct, getProducts, source } from './solution';
+
+      test('повторні виклики беруться з кешу', async () => {
+        await getProducts();
+        await getProducts();
+        await getProducts();
+        expect(source.calls).toBe(1);
+      });
+      test('після мутації — свіжі дані', async () => {
+        await addProduct('Чай');
+        expect(await getProducts()).toEqual(['Кава', 'Чай']);
+        expect(source.calls).toBe(2);
+        await getProducts();
+        expect(source.calls).toBe(2);
+      });
+  - id: data-cache-quiz
+    order: 6
+    type: quiz
+    title: Що кешувати
+    difficulty: 3
+    prompt: Які дані доречно кешувати спільно для всіх користувачів? (кілька відповідей)
+    options: ["Каталог товарів", "Кошик поточного користувача", "Список статей блогу", "Історія замовлень користувача"]
+    answer: [0, 2]
+  - id: data-action-form
+    variants: [{"TodoForm":"NewTodoForm"},{"TodoForm":"AddTodoForm"}]
+    order: 7
+    type: code
+    language: tsx
+    title: Форма з useActionState
+    difficulty: 3
+    required: true
+    prompt: |
+      Компонент `TodoForm({ action })`: `action` має сигнатуру `(prev, formData) => Promise<{ ok: boolean; errors: { title?: string } }>`.
+      Використайте `useActionState(action, { ok: false, errors: {} })`. Форма: поле з підписом «Назва» (`name="title"`), кнопка «Додати»,
+      під полем — `role="alert"` з `errors.title`, якщо є. Поки дія виконується, кнопка вимкнена і має текст «Додаю…».
+    starter: |
+      'use client';
+
+      export function TodoForm({ action }: { action: (prev: any, formData: FormData) => Promise<{ ok: boolean; errors: { title?: string } }> }) {
+        return (
+          <form>
+            <input name="title" />
+            <button>Додати</button>
+          </form>
+        );
+      }
+    solution: |
+      'use client';
+      import { useActionState } from 'react';
+
+      type State = { ok: boolean; errors: { title?: string } };
+
+      export function TodoForm({ action }: { action: (prev: State, formData: FormData) => Promise<State> }) {
+        const [state, formAction, pending] = useActionState(action, { ok: false, errors: {} });
+        return (
+          <form action={formAction}>
+            <label>
+              Назва
+              <input name="title" />
+            </label>
+            {state.errors.title && <p role="alert">{state.errors.title}</p>}
+            <button type="submit" disabled={pending}>
+              {pending ? 'Додаю…' : 'Додати'}
+            </button>
+          </form>
+        );
+      }
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { TodoForm } from './solution';
+
+      test('показує помилку з дії', async () => {
+        const action = vi.fn(async () => ({ ok: false, errors: { title: 'Щонайменше 3 символи' } }));
+        render(<TodoForm action={action} />);
+        fireEvent.change(screen.getByLabelText('Назва'), { target: { value: 'a' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Додати' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Щонайменше 3 символи');
+        const formData = action.mock.calls[0][1] as FormData;
+        expect(formData.get('title')).toBe('a');
+      });
+      test('pending: кнопка вимкнена', async () => {
+        let resolve!: (v: { ok: boolean; errors: {} }) => void;
+        const action = () => new Promise<{ ok: boolean; errors: {} }>((r) => (resolve = r));
+        render(<TodoForm action={action} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Додати' }));
+        expect(await screen.findByRole('button', { name: 'Додаю…' })).toBeDisabled();
+        resolve({ ok: true, errors: {} });
+        expect(await screen.findByRole('button', { name: 'Додати' })).toBeEnabled();
+      });
+  - id: data-auth-action
+    variants: [{"deletePost":"removePost"},{"deletePost":"destroyPost"}]
+    order: 8
+    type: code
+    language: ts
+    title: Права доступу в дії
+    difficulty: 4
+    prompt: |
+      `deletePost(id)` — Server Action. Сесія береться з cookie `session` через `cookies()` з `next/headers`; `sessions` мапить токен у користувача `{ id, role }`.
+      - без сесії → `redirect('/login')`;
+      - видаляти може автор поста або `role === 'admin'`, інакше кинути `new Error('Forbidden')`;
+      - після видалення: `revalidateTag('posts')` і `redirect('/posts')`.
+    starter: |
+      'use server';
+      import { revalidateTag } from 'next/cache';
+      import { cookies } from 'next/headers';
+      import { redirect } from 'next/navigation';
+
+      export const sessions: Record<string, { id: number; role: 'user' | 'admin' }> = { t1: { id: 1, role: 'user' }, t2: { id: 2, role: 'user' }, t9: { id: 9, role: 'admin' } };
+      export const posts = new Map<number, { authorId: number }>([[10, { authorId: 1 }], [11, { authorId: 1 }], [12, { authorId: 1 }]]);
+
+      export async function deletePost(id: number) {
+        posts.delete(id);
+      }
+    solution: |
+      'use server';
+      import { revalidateTag } from 'next/cache';
+      import { cookies } from 'next/headers';
+      import { redirect } from 'next/navigation';
+
+      export const sessions: Record<string, { id: number; role: 'user' | 'admin' }> = { t1: { id: 1, role: 'user' }, t2: { id: 2, role: 'user' }, t9: { id: 9, role: 'admin' } };
+      export const posts = new Map<number, { authorId: number }>([[10, { authorId: 1 }], [11, { authorId: 1 }], [12, { authorId: 1 }]]);
+
+      export async function deletePost(id: number) {
+        const token = (await cookies()).get('session')?.value;
+        const user = token ? sessions[token] : undefined;
+        if (!user) redirect('/login');
+        const post = posts.get(id);
+        if (!post) return;
+        if (post.authorId !== user.id && user.role !== 'admin') throw new Error('Forbidden');
+        posts.delete(id);
+        revalidateTag('posts');
+        redirect('/posts');
+      }
+    tests: |
+      import { cacheCalls, setCookies } from 'learn:next';
+      import { isRedirectError } from 'next/navigation';
+      import { deletePost, posts } from './solution';
+
+      const redirectOf = async (fn: () => Promise<unknown>) => {
+        try {
+          await fn();
+        } catch (e) {
+          if (isRedirectError(e)) return e.url;
+          throw e;
+        }
+        return null;
+      };
+      test('без сесії — на логін', async () => {
+        setCookies({});
+        expect(await redirectOf(() => deletePost(10))).toBe('/login');
+        expect(posts.has(10)).toBe(true);
+      });
+      test('чужий пост — Forbidden', async () => {
+        setCookies({ session: 't2' });
+        await expect(deletePost(10)).rejects.toThrow('Forbidden');
+        expect(posts.has(10)).toBe(true);
+      });
+      test('автор видаляє, ревалідація і редирект', async () => {
+        setCookies({ session: 't1' });
+        expect(await redirectOf(() => deletePost(11))).toBe('/posts');
+        expect(posts.has(11)).toBe(false);
+        expect(cacheCalls.tags).toContain('posts');
+      });
+      test('адмін може видалити будь-який', async () => {
+        setCookies({ session: 't9' });
+        expect(await redirectOf(() => deletePost(12))).toBe('/posts');
+        expect(posts.has(12)).toBe(false);
+      });
+  - id: data-suspense-quiz
+    order: 9
+    type: quiz
+    title: Suspense і стрімінг
+    difficulty: 4
+    prompt: "Сторінка: швидкий заголовок і повільний блок рекомендацій (2 с). Що дає `<Suspense fallback={<Skeleton/>}><Recommendations/></Suspense>`?"
+    options:
+      - Нічого, сторінка все одно чекає 2 с
+      - Заголовок показується одразу, рекомендації доходять потоком пізніше
+      - Рекомендації завантажуються в браузері через useEffect
+      - Рекомендації кешуються назавжди
+    answer: [1]
+  - id: data-in-project
+    order: 10
+    type: open
+    title: Мутації у своєму Next-проєкті
+    difficulty: 4
+    prompt: Застосуйте Server Actions і ревалідацію.
+    checklist:
+      - Переписав хоча б одну форму на Server Action з useActionState
+      - У дії є валідація схемою і перевірка прав доступу
+      - Після мутації ревалідуються саме ті теги чи шляхи, яких вона торкнулась

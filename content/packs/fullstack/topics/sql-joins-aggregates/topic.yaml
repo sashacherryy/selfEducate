@@ -1,0 +1,283 @@
+id: sql-joins-aggregates
+title: "SQL: JOIN і агрегації"
+level: junior
+area: database
+summary: INNER і LEFT JOIN, anti-join, GROUP BY і HAVING, пастка множення рядків, CTE та віконні функції.
+prerequisites: [sql-select]
+tags: [postgresql]
+estimatedHours: 3
+cheatsheet:
+  - "`INNER JOIN` — лише пари; `LEFT JOIN` — усі зліва, справа NULL."
+  - "Anti-join: `LEFT JOIN b ... WHERE b.id IS NULL`."
+  - "WHERE — рядки до групування; HAVING — групи після."
+  - "Після JOIN 1:N — `count(DISTINCT ...)`."
+  - "`count(*)` рахує рядки, `count(col)` — не-NULL значення."
+  - "`WITH x AS (...)` — CTE для читабельності."
+  - "`row_number() OVER (PARTITION BY ... ORDER BY ...)` — номер у групі."
+cards:
+  - q: Чим LEFT JOIN відрізняється від INNER JOIN?
+    a: LEFT JOIN зберігає всі рядки лівої таблиці, підставляючи NULL, коли пари немає; INNER — лише збіги.
+  - q: Як знайти клієнтів без замовлень?
+    a: customers LEFT JOIN orders ... WHERE orders.id IS NULL (або NOT EXISTS).
+  - q: Різниця між WHERE і HAVING?
+    a: WHERE фільтрує рядки до GROUP BY, HAVING — групи після, і може використовувати агрегати.
+  - q: Чим count(*) відрізняється від count(phone)?
+    a: count(*) рахує всі рядки, count(phone) — лише ті, де phone не NULL.
+  - q: Чим віконна функція відрізняється від GROUP BY?
+    a: Вона рахує значення по групі, але не згортає рядки — кожен рядок лишається в результаті.
+  - q: Чому після JOIN сума може «роздутися»?
+    a: JOIN один-до-багатьох дублює рядки батьківської таблиці, і їхні значення підсумовуються кілька разів.
+tasks:
+  - id: sqlj-where-having
+    order: 1
+    type: quiz
+    title: WHERE чи HAVING
+    difficulty: 1
+    required: true
+    prompt: "Потрібні категорії, у яких **сума продажів** більша за 1000. Куди писати умову `sum(price) > 1000`?"
+    options: ["У WHERE", "У HAVING", "У ON", "У ORDER BY"]
+    answer: [1]
+  - id: sqlj-left-count
+    order: 2
+    type: quiz
+    title: Скільки рядків дасть LEFT JOIN
+    difficulty: 1
+    prompt: "4 клієнти: в Олени 2 замовлення, в Андрія 2, в Ірини 1, у Максима жодного. Скільки рядків поверне `customers c LEFT JOIN orders o ON o.customer_id = c.id`?"
+    options: ["4", "5", "6", "8"]
+    answer: [2]
+    explanation: 2 + 2 + 1 рядки з парами і ще 1 рядок для Максима з NULL у колонках замовлення.
+  - id: sqlj-inner
+    variants: [{"customers":"clients"},{"customers":"buyers"}]
+    order: 3
+    type: code
+    language: sql
+    title: Замовлення з іменами
+    difficulty: 2
+    required: true
+    prompt: Виведіть `order_id` і `customer` (імʼя клієнта) для всіх **оплачених** (`status = 'paid'`) замовлень, за зростанням номера замовлення.
+    setup: &orders |
+      CREATE TABLE customers (id int PRIMARY KEY, name text NOT NULL, city text);
+      CREATE TABLE products (id int PRIMARY KEY, name text NOT NULL, category text NOT NULL);
+      CREATE TABLE orders (id int PRIMARY KEY, customer_id int NOT NULL REFERENCES customers, status text NOT NULL, created_at date NOT NULL);
+      CREATE TABLE order_items (order_id int NOT NULL REFERENCES orders, product_id int NOT NULL REFERENCES products, qty int NOT NULL, price int NOT NULL);
+      INSERT INTO customers VALUES (1, 'Олена', 'Київ'), (2, 'Андрій', 'Львів'), (3, 'Ірина', 'Одеса'), (4, 'Максим', 'Київ');
+      INSERT INTO products VALUES (1, 'Сенча', 'tea'), (2, 'Ассам', 'tea'), (3, 'Кава Ефіопія', 'coffee'), (4, 'Френч-прес', 'gear');
+      INSERT INTO orders VALUES
+        (101, 1, 'paid', '2026-02-15'), (102, 1, 'paid', '2026-02-03'), (103, 2, 'cancelled', '2026-02-05'),
+        (104, 3, 'paid', '2026-02-20'), (105, 2, 'paid', '2026-03-01');
+      INSERT INTO order_items VALUES
+        (101, 1, 2, 180), (101, 3, 1, 420), (102, 4, 1, 650), (103, 2, 3, 150),
+        (104, 1, 1, 180), (104, 2, 2, 150), (105, 3, 2, 420);
+    starter: |
+      SELECT id AS order_id, customer_id AS customer
+      FROM orders
+      ORDER BY id;
+    solution: |
+      SELECT o.id AS order_id, c.name AS customer
+      FROM orders o
+      JOIN customers c ON c.id = o.customer_id
+      WHERE o.status = 'paid'
+      ORDER BY o.id;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('оплачені замовлення з іменами', async () => {
+        expect(await run()).toEqual([
+          { order_id: 101, customer: 'Олена' },
+          { order_id: 102, customer: 'Олена' },
+          { order_id: 104, customer: 'Ірина' },
+          { order_id: 105, customer: 'Андрій' },
+        ]);
+      });
+  - id: sqlj-anti-join
+    variants: [{"customers":"clients"},{"customers":"buyers"}]
+    order: 4
+    type: code
+    language: sql
+    title: Клієнти без замовлень
+    difficulty: 2
+    prompt: Виведіть `name` клієнтів, які не зробили жодного замовлення. Використайте `LEFT JOIN` (або `NOT EXISTS`).
+    setup: *orders
+    starter: |
+      SELECT c.name
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.id;
+    solution: |
+      SELECT c.name
+      FROM customers c
+      LEFT JOIN orders o ON o.customer_id = c.id
+      WHERE o.id IS NULL;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('лише Максим', async () => {
+        expect(await run()).toEqual([{ name: 'Максим' }]);
+      });
+  - id: sqlj-group-by
+    variants: [{"customers":"clients"},{"products":"goods"}]
+    order: 5
+    type: code
+    language: sql
+    title: Підсумки по клієнтах
+    difficulty: 2
+    required: true
+    prompt: |
+      Для кожного клієнта з оплаченими замовленнями виведіть `name`, `orders` (кількість **оплачених замовлень**, не позицій!)
+      і `total` (сума `qty * price` по них). Сортування — за `total` від більшого.
+    setup: *orders
+    starter: |
+      SELECT c.name, count(*) AS orders, sum(i.qty * i.price) AS total
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.id
+      JOIN order_items i ON i.order_id = o.id
+      GROUP BY c.name
+      ORDER BY total DESC;
+    solution: |
+      SELECT c.name, count(DISTINCT o.id) AS orders, sum(i.qty * i.price) AS total
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.id
+      JOIN order_items i ON i.order_id = o.id
+      WHERE o.status = 'paid'
+      GROUP BY c.id, c.name
+      ORDER BY total DESC;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('кількість замовлень і суми', async () => {
+        expect(await run()).toEqual([
+          { name: 'Олена', orders: 2, total: 1430 },
+          { name: 'Андрій', orders: 1, total: 840 },
+          { name: 'Ірина', orders: 1, total: 480 },
+        ]);
+      });
+  - id: sqlj-having
+    variants: [{"customers":"clients"},{"products":"goods"}]
+    order: 6
+    type: code
+    language: sql
+    title: Категорії-лідери
+    difficulty: 3
+    prompt: Виведіть `category` і `revenue` (сума `qty * price` за **оплаченими** замовленнями) для категорій, де виручка більша за 800, від більшої до меншої.
+    setup: *orders
+    starter: |
+      SELECT p.category, sum(i.qty * i.price) AS revenue
+      FROM order_items i
+      JOIN products p ON p.id = i.product_id
+      GROUP BY p.category
+      ORDER BY revenue DESC;
+    solution: |
+      SELECT p.category, sum(i.qty * i.price) AS revenue
+      FROM order_items i
+      JOIN orders o ON o.id = i.order_id
+      JOIN products p ON p.id = i.product_id
+      WHERE o.status = 'paid'
+      GROUP BY p.category
+      HAVING sum(i.qty * i.price) > 800
+      ORDER BY revenue DESC;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('лише категорії з виручкою понад 800', async () => {
+        expect(await run()).toEqual([
+          { category: 'coffee', revenue: 1260 },
+          { category: 'tea', revenue: 840 },
+        ]);
+      });
+  - id: sqlj-count-quiz
+    order: 7
+    type: quiz
+    title: count(*) і count(колонка)
+    difficulty: 3
+    prompt: "У таблиці 4 клієнти, у двох `phone` — NULL, міста: Київ, Київ, Львів, NULL. Що поверне `SELECT count(*), count(phone), count(DISTINCT city) FROM customers`?"
+    options: ["4, 4, 3", "4, 2, 2", "4, 2, 3", "2, 2, 2"]
+    answer: [1]
+    explanation: count(*) — усі рядки, count(phone) — без NULL, count(DISTINCT city) — різні не-NULL значення (Київ, Львів).
+  - id: sqlj-cte
+    variants: [{"customers":"clients"},{"products":"goods"}]
+    order: 8
+    type: code
+    language: sql
+    title: Вище за середнє через CTE
+    difficulty: 3
+    prompt: |
+      Через CTE `totals` (сума оплачених покупок на клієнта) виведіть `name` і `total` клієнтів, чия сума **більша за середню** серед клієнтів з оплаченими замовленнями.
+    setup: *orders
+    starter: |
+      SELECT c.name, sum(i.qty * i.price) AS total
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.id
+      JOIN order_items i ON i.order_id = o.id
+      GROUP BY c.id, c.name;
+    solution: |
+      WITH totals AS (
+        SELECT o.customer_id, sum(i.qty * i.price) AS total
+        FROM orders o
+        JOIN order_items i ON i.order_id = o.id
+        WHERE o.status = 'paid'
+        GROUP BY o.customer_id
+      )
+      SELECT c.name, t.total
+      FROM totals t
+      JOIN customers c ON c.id = t.customer_id
+      WHERE t.total > (SELECT avg(total) FROM totals);
+    tests: |
+      import { run, source } from 'learn:sql';
+
+      test('лише Олена', async () => {
+        expect(await run()).toEqual([{ name: 'Олена', total: 1430 }]);
+      });
+      test('використано CTE', () => {
+        expect(source()).toMatch(/\bWITH\s+totals\s+AS/i);
+      });
+  - id: sqlj-window
+    variants: [{"customers":"clients"},{"customers":"buyers"}]
+    order: 9
+    type: code
+    language: sql
+    title: Останнє замовлення кожного
+    difficulty: 4
+    prompt: |
+      Для кожного клієнта виведіть `customer` (імʼя) і `last_order` — номер його **останнього оплаченого** замовлення (за `created_at`).
+      Використайте `row_number() OVER (PARTITION BY ... ORDER BY ...)`. Сортування — за `id` клієнта.
+    setup: *orders
+    starter: |
+      SELECT c.name AS customer, max(o.id) AS last_order
+      FROM customers c
+      JOIN orders o ON o.customer_id = c.id
+      GROUP BY c.id, c.name
+      ORDER BY c.id;
+    solution: |
+      WITH ranked AS (
+        SELECT o.id, o.customer_id,
+          row_number() OVER (PARTITION BY o.customer_id ORDER BY o.created_at DESC) AS n
+        FROM orders o
+        WHERE o.status = 'paid'
+      )
+      SELECT c.name AS customer, r.id AS last_order
+      FROM ranked r
+      JOIN customers c ON c.id = r.customer_id
+      WHERE r.n = 1
+      ORDER BY c.id;
+    tests: |
+      import { run, source } from 'learn:sql';
+
+      test('останні оплачені замовлення', async () => {
+        expect(await run()).toEqual([
+          { customer: 'Олена', last_order: 101 },
+          { customer: 'Андрій', last_order: 105 },
+          { customer: 'Ірина', last_order: 104 },
+        ]);
+      });
+      test('використано віконну функцію', () => {
+        expect(source()).toMatch(/row_number\s*\(\s*\)\s*OVER/i);
+      });
+  - id: sqlj-in-project
+    order: 10
+    type: open
+    title: Звіти у своєму проєкті
+    difficulty: 4
+    prompt: Знайдіть у своєму проєкті місце, де підсумки рахуються в коді після вибірки.
+    checklist:
+      - Переписав підрахунок на GROUP BY в одному запиті
+      - Перевірив, що JOIN не роздуває суми й лічильники
+      - Замінив цикл із запитом на кожен елемент (N+1) одним JOIN

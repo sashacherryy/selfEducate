@@ -1,0 +1,381 @@
+id: sql-design
+title: "SQL: проєктування схеми"
+level: junior
+area: database
+summary: Таблиці й типи, NOT NULL, UNIQUE, CHECK, зовнішні ключі та ON DELETE, багато-до-багатьох, генеровані колонки і безпечні міграції.
+prerequisites: [sql-select]
+tags: [postgresql]
+estimatedHours: 3
+cheatsheet:
+  - "`id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY`."
+  - "Обмеження: NOT NULL, UNIQUE, CHECK, REFERENCES, DEFAULT."
+  - "ON DELETE: RESTRICT (типово), CASCADE, SET NULL."
+  - "M:N — таблиця звʼязків зі складеним PRIMARY KEY."
+  - "Гроші — `numeric(12,2)`, час — `timestamptz`."
+  - "Міграція NOT NULL: додати nullable → заповнювати → backfill → SET NOT NULL."
+  - "Унікальність без регістру: `CREATE UNIQUE INDEX ... (lower(email))`."
+cards:
+  - q: Чому не зберігати гроші у float?
+    a: Двійкова плаваюча кома не представляє точно десяткові дроби (0.1 + 0.2), з'являються копійчані похибки.
+  - q: Що робить ON DELETE CASCADE?
+    a: Видаляє дочірні рядки разом із батьківським.
+  - q: Як змоделювати звʼязок багато-до-багатьох?
+    a: Окрема таблиця звʼязків з двома зовнішніми ключами і складеним первинним ключем.
+  - q: Як зробити email унікальним без урахування регістру?
+    a: CREATE UNIQUE INDEX ... ON users (lower(email)).
+  - q: Чому обмеження в БД краще за перевірку лише в коді?
+    a: Вони діють для всіх клієнтів, міграцій і ручних запитів, і не ламаються при гонках.
+  - q: Як безпечно додати обовʼязкову колонку до великої таблиці?
+    a: Додати nullable, писати з нового коду, заповнити старі рядки, потім SET NOT NULL (або одразу з константним DEFAULT).
+tasks:
+  - id: sqld-tags-quiz
+    order: 1
+    type: quiz
+    title: Теги в одному рядку
+    difficulty: 1
+    required: true
+    prompt: "У таблиці `posts` є колонка `tags text` зі значеннями на кшталт `'sql,db,tips'`. Що з цього — реальні проблеми? (кілька відповідей)"
+    options:
+      - Неможливо гарантувати, що тег існує
+      - Пошук «усі пости з тегом db» неефективний і схильний до помилок
+      - PostgreSQL не дозволяє коми в text
+      - Легко отримати дублікати й різне написання тегів
+    answer: [0, 1, 3]
+  - id: sqld-migration-order
+    order: 2
+    type: order
+    title: Обовʼязкова колонка без простою
+    difficulty: 1
+    prompt: Розставте кроки, щоб додати обовʼязкову колонку `phone` до великої таблиці без простою.
+    items:
+      - ALTER TABLE users ADD COLUMN phone text (nullable)
+      - Задеплоїти код, що записує phone для нових користувачів
+      - Заповнити phone в старих рядках частинами
+      - ALTER TABLE users ALTER COLUMN phone SET NOT NULL
+  - id: sqld-users-table
+    order: 3
+    type: code
+    language: sql
+    title: Таблиця користувачів
+    difficulty: 2
+    required: true
+    prompt: |
+      Створіть таблицю `users`:
+      - `id` — `int GENERATED ALWAYS AS IDENTITY PRIMARY KEY`;
+      - `email` — текст, обовʼязковий, унікальний;
+      - `name` — текст, обовʼязковий;
+      - `created_at` — `timestamptz`, обовʼязковий, за замовчуванням `now()`.
+    setup: |
+      -- порожня база
+    starter: |
+      CREATE TABLE users (
+        id int,
+        email text,
+        name text
+      );
+    solution: |
+      CREATE TABLE users (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        email text NOT NULL UNIQUE,
+        name text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+    tests: |
+      import { query, run } from 'learn:sql';
+
+      beforeAll(async () => {
+        await run();
+      });
+
+      test('id і created_at заповнюються самі', async () => {
+        const [row] = await query<{ id: number; has_time: boolean }>(
+          `INSERT INTO users (email, name) VALUES ('ann@x.io', 'Ann') RETURNING id, created_at IS NOT NULL AS has_time`,
+        );
+        expect(row).toEqual({ id: 1, has_time: true });
+      });
+      test('email унікальний', async () => {
+        await expect(query(`INSERT INTO users (email, name) VALUES ('ann@x.io', 'Інша Ann')`)).rejects.toThrow();
+      });
+      test('name і email обовʼязкові', async () => {
+        await expect(query(`INSERT INTO users (email) VALUES ('bob@x.io')`)).rejects.toThrow();
+        await expect(query(`INSERT INTO users (name) VALUES ('Bob')`)).rejects.toThrow();
+      });
+      test('id не можна задати вручну', async () => {
+        await expect(query(`INSERT INTO users (id, email, name) VALUES (99, 'c@x.io', 'C')`)).rejects.toThrow();
+      });
+  - id: sqld-checks
+    order: 4
+    type: code
+    language: sql
+    title: Правила через CHECK
+    difficulty: 2
+    prompt: |
+      Створіть `products`:
+      - `id` — identity, первинний ключ;
+      - `name` — обовʼязковий текст;
+      - `price` — `numeric(10,2)`, обовʼязкова, більша за 0;
+      - `stock` — `int`, обовʼязковий, за замовчуванням 0, не менше 0;
+      - `status` — обовʼязковий текст, за замовчуванням `'draft'`, лише `'draft'`, `'active'` або `'archived'`.
+    setup: |
+      -- порожня база
+    starter: |
+      CREATE TABLE products (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        name text NOT NULL,
+        price float,
+        stock int,
+        status text
+      );
+    solution: |
+      CREATE TABLE products (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        name text NOT NULL,
+        price numeric(10,2) NOT NULL CHECK (price > 0),
+        stock int NOT NULL DEFAULT 0 CHECK (stock >= 0),
+        status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'archived'))
+      );
+    tests: |
+      import { query, run } from 'learn:sql';
+
+      beforeAll(async () => {
+        await run();
+      });
+
+      test('значення за замовчуванням і точна ціна', async () => {
+        const [row] = await query<{ price: string; stock: number; status: string }>(
+          `INSERT INTO products (name, price) VALUES ('Сенча', 180.5) RETURNING price::text AS price, stock, status`,
+        );
+        expect(row).toEqual({ price: '180.50', stock: 0, status: 'draft' });
+      });
+      test.each([
+        ['ціна 0', `INSERT INTO products (name, price) VALUES ('A', 0)`],
+        ['без ціни', `INSERT INTO products (name) VALUES ('A')`],
+        ['відʼємний залишок', `INSERT INTO products (name, price, stock) VALUES ('A', 10, -1)`],
+        ['невідомий статус', `INSERT INTO products (name, price, status) VALUES ('A', 10, 'deleted')`],
+      ])('відхиляє: %s', async (_name, sql) => {
+        await expect(query(sql)).rejects.toThrow();
+      });
+  - id: sqld-foreign-keys
+    variants: [{"users":"members"},{"users":"accounts"}]
+    order: 5
+    type: code
+    language: sql
+    title: Зовнішні ключі
+    difficulty: 2
+    required: true
+    prompt: |
+      Таблиця `users` уже є. Створіть:
+      - `posts` (`id` identity PK, `author_id` → `users`, обовʼязковий, видаляється **разом** з автором; `title` обовʼязковий);
+      - `orders` (`id` identity PK, `user_id` → `users`, обовʼязковий; користувача з замовленнями видалити **не можна**).
+    setup: |
+      CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL);
+      INSERT INTO users VALUES (1, 'Олена'), (2, 'Андрій');
+    starter: |
+      CREATE TABLE posts (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        author_id int NOT NULL,
+        title text NOT NULL
+      );
+      CREATE TABLE orders (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        user_id int NOT NULL
+      );
+    solution: |
+      CREATE TABLE posts (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        author_id int NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        title text NOT NULL
+      );
+      CREATE TABLE orders (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        user_id int NOT NULL REFERENCES users (id) ON DELETE RESTRICT
+      );
+    tests: |
+      import { freshDb, query, run } from 'learn:sql';
+
+      beforeEach(async () => {
+        await freshDb();
+        await run();
+      });
+
+      test('не можна послатися на неіснуючого користувача', async () => {
+        await expect(query(`INSERT INTO posts (author_id, title) VALUES (99, 'x')`)).rejects.toThrow();
+        await expect(query(`INSERT INTO orders (user_id) VALUES (99)`)).rejects.toThrow();
+      });
+      test('пости видаляються разом з автором', async () => {
+        await query(`INSERT INTO posts (author_id, title) VALUES (1, 'Перший'), (1, 'Другий'), (2, 'Чужий')`);
+        await query(`DELETE FROM users WHERE id = 1`);
+        const rows = await query<{ n: number }>(`SELECT count(*)::int AS n FROM posts`);
+        expect(rows[0]!.n).toBe(1);
+      });
+      test('користувача із замовленнями видалити не можна', async () => {
+        await query(`INSERT INTO orders (user_id) VALUES (2)`);
+        await expect(query(`DELETE FROM users WHERE id = 2`)).rejects.toThrow();
+      });
+  - id: sqld-many-to-many
+    variants: [{"posts":"articles"},{"posts":"notes"}]
+    order: 6
+    type: code
+    language: sql
+    title: Теги правильно
+    difficulty: 3
+    prompt: |
+      Є `posts` і `tags`. Створіть таблицю звʼязків `post_tags (post_id, tag_id)`:
+      обидві колонки обовʼязкові й посилаються на свої таблиці, при видаленні поста чи тега звʼязок зникає, одна пара — лише один раз.
+    setup: |
+      CREATE TABLE posts (id int PRIMARY KEY, title text NOT NULL);
+      CREATE TABLE tags (id int PRIMARY KEY, name text NOT NULL UNIQUE);
+      INSERT INTO posts VALUES (1, 'Індекси'), (2, 'JOIN');
+      INSERT INTO tags VALUES (1, 'sql'), (2, 'performance');
+    starter: |
+      CREATE TABLE post_tags (
+        post_id int,
+        tag_id int
+      );
+    solution: |
+      CREATE TABLE post_tags (
+        post_id int NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+        tag_id int NOT NULL REFERENCES tags (id) ON DELETE CASCADE,
+        PRIMARY KEY (post_id, tag_id)
+      );
+    tests: |
+      import { freshDb, query, run } from 'learn:sql';
+
+      beforeEach(async () => {
+        await freshDb();
+        await run();
+        await query(`INSERT INTO post_tags VALUES (1, 1), (1, 2), (2, 1)`);
+      });
+
+      test('дублікат пари неможливий', async () => {
+        await expect(query(`INSERT INTO post_tags VALUES (1, 1)`)).rejects.toThrow();
+      });
+      test('неіснуючий тег неможливий', async () => {
+        await expect(query(`INSERT INTO post_tags VALUES (2, 99)`)).rejects.toThrow();
+      });
+      test('видалення поста прибирає звʼязки', async () => {
+        await query(`DELETE FROM posts WHERE id = 1`);
+        expect(await query(`SELECT post_id, tag_id FROM post_tags`)).toEqual([{ post_id: 2, tag_id: 1 }]);
+      });
+      test('видалення тега прибирає звʼязки', async () => {
+        await query(`DELETE FROM tags WHERE id = 1`);
+        expect(await query(`SELECT post_id, tag_id FROM post_tags`)).toEqual([{ post_id: 1, tag_id: 2 }]);
+      });
+  - id: sqld-on-delete-quiz
+    order: 7
+    type: quiz
+    title: Видалення клієнта
+    difficulty: 3
+    prompt: "Бухгалтерія вимагає зберігати всі замовлення назавжди. Яке `ON DELETE` поставити для `orders.customer_id`?"
+    options: ["CASCADE", "RESTRICT", "SET NULL з NOT NULL на колонці", "Не ставити зовнішній ключ"]
+    answer: [1]
+    explanation: RESTRICT не дасть видалити клієнта з замовленнями. CASCADE знищить історію, а SET NULL з NOT NULL просто впаде.
+  - id: sqld-alter
+    variants: [{"users":"members"},{"users":"customers"}]
+    order: 8
+    type: code
+    language: sql
+    title: Міграція таблиці
+    difficulty: 3
+    prompt: |
+      Напишіть міграцію для наявної таблиці `users`:
+      1. додати `is_active boolean NOT NULL DEFAULT true` (старі рядки мають отримати `true`);
+      2. перейменувати `name` на `full_name`;
+      3. зробити email унікальним **без урахування регістру** (унікальний індекс `users_email_lower_key` на `lower(email)`).
+    setup: |
+      CREATE TABLE users (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text NOT NULL);
+      INSERT INTO users (name, email) VALUES ('Олена', 'olena@x.io'), ('Андрій', 'Andrii@X.io');
+    starter: |
+      ALTER TABLE users ADD COLUMN is_active boolean;
+    solution: |
+      ALTER TABLE users ADD COLUMN is_active boolean NOT NULL DEFAULT true;
+      ALTER TABLE users RENAME COLUMN name TO full_name;
+      CREATE UNIQUE INDEX users_email_lower_key ON users (lower(email));
+    tests: |
+      import { query, run } from 'learn:sql';
+
+      beforeAll(async () => {
+        await run();
+      });
+
+      test('старі рядки активні, імена збережено', async () => {
+        expect(await query(`SELECT full_name, is_active FROM users ORDER BY id`)).toEqual([
+          { full_name: 'Олена', is_active: true },
+          { full_name: 'Андрій', is_active: true },
+        ]);
+      });
+      test('is_active обовʼязкова', async () => {
+        await expect(query(`INSERT INTO users (full_name, email, is_active) VALUES ('X', 'x@x.io', NULL)`)).rejects.toThrow();
+      });
+      test('email унікальний без урахування регістру', async () => {
+        await expect(query(`INSERT INTO users (full_name, email) VALUES ('Копія', 'ANDRII@x.io')`)).rejects.toThrow();
+        await query(`INSERT INTO users (full_name, email) VALUES ('Нова', 'new@x.io')`);
+      });
+  - id: sqld-money
+    order: 9
+    type: code
+    language: sql
+    title: Позиції замовлення
+    difficulty: 4
+    prompt: |
+      Створіть `order_lines`:
+      - `id` identity PK; `order_id int NOT NULL`; `product text NOT NULL`;
+      - `qty` — ціле більше 0; `unit_price` — `numeric(10,2)`, не відʼємна;
+      - `total` — **генерована** колонка `numeric(12,2)` = `qty * unit_price` (`GENERATED ALWAYS AS (...) STORED`);
+      - один товар у замовленні лише раз (`UNIQUE (order_id, product)`).
+    setup: |
+      -- порожня база
+    starter: |
+      CREATE TABLE order_lines (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        order_id int NOT NULL,
+        product text NOT NULL,
+        qty int NOT NULL,
+        unit_price real NOT NULL,
+        total real
+      );
+    solution: |
+      CREATE TABLE order_lines (
+        id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        order_id int NOT NULL,
+        product text NOT NULL,
+        qty int NOT NULL CHECK (qty > 0),
+        unit_price numeric(10,2) NOT NULL CHECK (unit_price >= 0),
+        total numeric(12,2) GENERATED ALWAYS AS (qty * unit_price) STORED,
+        UNIQUE (order_id, product)
+      );
+    tests: |
+      import { query, run } from 'learn:sql';
+
+      beforeAll(async () => {
+        await run();
+      });
+
+      test('total рахується точно', async () => {
+        const rows = await query<{ total: string }>(
+          `INSERT INTO order_lines (order_id, product, qty, unit_price) VALUES (1, 'Сенча', 3, 19.99), (1, 'Цукор', 3, 0.10) RETURNING total::text AS total`,
+        );
+        expect(rows.map((r) => r.total)).toEqual(['59.97', '0.30']);
+      });
+      test('сума по замовленню без похибок', async () => {
+        const [row] = await query<{ s: string }>(`SELECT sum(total)::text AS s FROM order_lines WHERE order_id = 1`);
+        expect(row!.s).toBe('60.27');
+      });
+      test('total не можна записати вручну', async () => {
+        await expect(query(`INSERT INTO order_lines (order_id, product, qty, unit_price, total) VALUES (2, 'A', 1, 1, 100)`)).rejects.toThrow();
+      });
+      test('обмеження', async () => {
+        await expect(query(`INSERT INTO order_lines (order_id, product, qty, unit_price) VALUES (1, 'Сенча', 1, 1)`)).rejects.toThrow();
+        await expect(query(`INSERT INTO order_lines (order_id, product, qty, unit_price) VALUES (3, 'A', 0, 1)`)).rejects.toThrow();
+        await expect(query(`INSERT INTO order_lines (order_id, product, qty, unit_price) VALUES (3, 'B', 1, -1)`)).rejects.toThrow();
+      });
+  - id: sqld-in-project
+    order: 10
+    type: open
+    title: Аудит схеми
+    difficulty: 4
+    prompt: Перегляньте схему бази у своєму проєкті.
+    checklist:
+      - Бізнес-правила «не може бути» закріплені обмеженнями (NOT NULL, CHECK, UNIQUE)
+      - Для кожного зовнішнього ключа свідомо обрано ON DELETE
+      - Гроші не зберігаються у float/real, час — у timestamptz

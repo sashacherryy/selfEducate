@@ -1,0 +1,434 @@
+id: react-hooks
+title: Хуки React
+level: junior
+area: frontend
+summary: useEffect і cleanup, власні хуки, useReducer, useRef, контекст і мемоізація без зайвого.
+prerequisites: [react-basics, ts-basics]
+tags: [react]
+estimatedHours: 3.5
+cheatsheet:
+  - "Хуки — лише на верхньому рівні, порядок викликів має бути сталий."
+  - "useEffect синхронізує із зовнішнім світом; обчислення робіть у рендері."
+  - "Кожна підписка чи таймер у ефекті — з cleanup."
+  - "Гонка запитів: прапорець ignore або AbortController у cleanup."
+  - "Власний хук = перевикористання логіки зі станом."
+  - "useReducer: чиста функція переходів, легко тестувати."
+cards:
+  - q: Коли викликається cleanup у useEffect?
+    a: Перед повторним запуском ефекту (змінились залежності) і при розмонтуванні компонента.
+  - q: Чому хуки не можна викликати в умовах?
+    a: React ідентифікує хуки за порядком виклику; умова змінить порядок і перемішає стан.
+  - q: Чим useRef відрізняється від useState?
+    a: Зміна ref.current не викликає рендер; значення зберігається між рендерами.
+  - q: Як уникнути гонки відповідей у useEffect із запитом?
+    a: У cleanup позначити ефект скасованим (ignore = true) або скасувати запит AbortController.
+  - q: Що таке власний хук?
+    a: Функція з назвою на use, яка використовує інші хуки, щоб перевикористати логіку зі станом.
+  - q: Коли useMemo справді потрібен?
+    a: Для дорогого обчислення або коли потрібне стабільне посилання для залежностей чи мемоізованих дітей.
+tasks:
+  - id: hooks-rules
+    order: 1
+    type: quiz
+    title: Правила хуків
+    difficulty: 1
+    required: true
+    prompt: Який код порушує правила хуків?
+    options:
+      - "const [a, setA] = useState(0) на початку компонента"
+      - "if (isAdmin) { const [x] = useState(1) }"
+      - "Виклик useEffect у власному хуку useTimer"
+      - "Два useState поспіль"
+    answer: [1]
+  - id: hooks-effect-order
+    order: 2
+    type: order
+    title: Ефект при зміні залежностей
+    difficulty: 2
+    prompt: Компонент підписаний на чат кімнати room. Користувач перемкнув кімнату. Розставте, що відбувається.
+    items:
+      - Компонент рендериться з новим room
+      - DOM оновлюється
+      - Викликається cleanup попереднього ефекту (відписка від старої кімнати)
+      - Ефект запускається знову (підписка на нову кімнату)
+  - id: hooks-use-toggle
+    variants: [{"useToggle":"useSwitch","Spoiler":"Reveal"},{"useToggle":"useFlag","Spoiler":"Collapsible"}]
+    order: 3
+    type: code
+    language: tsx
+    title: Власний хук useToggle
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть хук `useToggle(initial = false)`, що повертає `[on, toggle, setOn]`, і компонент `Spoiler({ text })` з кнопкою «Показати»/«Сховати», який показує `text` лише у відкритому стані.
+    starter: |
+      export function useToggle(initial = false) {
+        return [initial, () => {}] as const;
+      }
+
+      export function Spoiler({ text }: { text: string }) {
+        return <button>Показати</button>;
+      }
+
+      export const Preview = () => <Spoiler text="React перерисовує компонент при зміні стану" />;
+    solution: |
+      import { useCallback, useState } from 'react';
+
+      export function useToggle(initial = false) {
+        const [on, setOn] = useState(initial);
+        const toggle = useCallback(() => setOn((v) => !v), []);
+        return [on, toggle, setOn] as const;
+      }
+
+      export function Spoiler({ text }: { text: string }) {
+        const [open, toggle] = useToggle();
+        return (
+          <div>
+            <button onClick={toggle}>{open ? 'Сховати' : 'Показати'}</button>
+            {open && <p>{text}</p>}
+          </div>
+        );
+      }
+
+      export const Preview = () => <Spoiler text="React перерисовує компонент при зміні стану" />;
+    tests: |
+      import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+      import { Spoiler, useToggle } from './solution';
+
+      test('хук перемикає значення', () => {
+        const { result } = renderHook(() => useToggle());
+        expect(result.current[0]).toBe(false);
+        act(() => result.current[1]());
+        expect(result.current[0]).toBe(true);
+      });
+      test('Spoiler відкривається і закривається', () => {
+        render(<Spoiler text="секрет" />);
+        expect(screen.queryByText('секрет')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Показати' }));
+        expect(screen.getByText('секрет')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Сховати' }));
+        expect(screen.queryByText('секрет')).toBeNull();
+      });
+  - id: hooks-fetch
+    variants: [{"UserCard":"ProfileCard"},{"UserCard":"UserBadge"}]
+    order: 4
+    type: code
+    language: tsx
+    title: Завантаження даних в ефекті
+    difficulty: 3
+    required: true
+    prompt: |
+      Компонент `UserCard({ id, loadUser })`: при монтуванні та зміні `id` викликає `loadUser(id)` (повертає проміс `{ name }`).
+      Поки вантажиться — «Завантаження…», після — імʼя в `<h2>`, при помилці — `role="alert"` з текстом «Не вдалося завантажити».
+      Обовʼязково захистіться від гонки: якщо `id` змінився, відповідь для старого `id` ігнорується.
+    starter: |
+      import { useEffect, useState } from 'react';
+
+      export function UserCard({ id, loadUser }: { id: number; loadUser: (id: number) => Promise<{ name: string }> }) {
+        const [name, setName] = useState<string | null>(null);
+        useEffect(() => {
+          loadUser(id).then((u) => setName(u.name));
+        }, []);
+        return <h2>{name}</h2>;
+      }
+
+      export const Preview = () => <UserCard id={1} loadUser={async () => ({ name: 'Ann' })} />;
+    solution: |
+      import { useEffect, useState } from 'react';
+
+      type State = { status: 'loading' } | { status: 'done'; name: string } | { status: 'error' };
+
+      export function UserCard({ id, loadUser }: { id: number; loadUser: (id: number) => Promise<{ name: string }> }) {
+        const [state, setState] = useState<State>({ status: 'loading' });
+        useEffect(() => {
+          let ignore = false;
+          setState({ status: 'loading' });
+          loadUser(id).then(
+            (u) => !ignore && setState({ status: 'done', name: u.name }),
+            () => !ignore && setState({ status: 'error' }),
+          );
+          return () => {
+            ignore = true;
+          };
+        }, [id, loadUser]);
+        if (state.status === 'loading') return <p>Завантаження…</p>;
+        if (state.status === 'error') return <p role="alert">Не вдалося завантажити</p>;
+        return <h2>{state.name}</h2>;
+      }
+
+      export const Preview = () => <UserCard id={1} loadUser={async () => ({ name: 'Ann' })} />;
+    tests: |
+      import { render, screen } from '@testing-library/react';
+      import { UserCard } from './solution';
+
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+      test('показує завантаження, потім імʼя', async () => {
+        render(<UserCard id={1} loadUser={async () => ({ name: 'Ann' })} />);
+        expect(screen.getByText('Завантаження…')).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'Ann' })).toBeInTheDocument();
+      });
+      test('помилка', async () => {
+        render(<UserCard id={1} loadUser={async () => { throw new Error('500'); }} />);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Не вдалося завантажити');
+      });
+      test('гонка: показує дані для останнього id', async () => {
+        const loadUser = async (id: number) => {
+          await delay(id === 1 ? 150 : 20);
+          return { name: id === 1 ? 'Старий' : 'Новий' };
+        };
+        const { rerender } = render(<UserCard id={1} loadUser={loadUser} />);
+        rerender(<UserCard id={2} loadUser={loadUser} />);
+        expect(await screen.findByRole('heading', { name: 'Новий' })).toBeInTheDocument();
+        await delay(200);
+        expect(screen.getByRole('heading')).toHaveTextContent('Новий');
+      });
+  - id: hooks-ref-quiz
+    order: 5
+    type: quiz
+    title: useRef
+    difficulty: 3
+    prompt: Потрібно зберігати id таймера між рендерами, і зміна id не повинна перерисовувати компонент. Що обрати?
+    options: [useState, useRef, useMemo, Звичайна змінна в тілі компонента]
+    answer: [1]
+  - id: hooks-reducer
+    variants: [{"cartReducer":"basketReducer"},{"cartReducer":"bagReducer"}]
+    order: 6
+    type: code
+    language: tsx
+    title: Кошик на useReducer
+    difficulty: 3
+    prompt: |
+      Напишіть чисту функцію `cartReducer(state, action)` для стану `{ items: { id, title, qty }[] }` і дій:
+      `{ type: 'add', item: { id, title } }` — додати з qty 1 або збільшити qty, якщо вже є;
+      `{ type: 'remove', id }` — зменшити qty на 1 і прибрати позицію при 0;
+      `{ type: 'clear' }` — очистити. Невідома дія повертає той самий стан. Стан не мутувати.
+    starter: |
+      type Item = { id: string; title: string; qty: number };
+      type State = { items: Item[] };
+      type Action = { type: 'add'; item: { id: string; title: string } } | { type: 'remove'; id: string } | { type: 'clear' };
+
+      export function cartReducer(state: State, action: Action): State {
+        return state;
+      }
+    solution: |
+      type Item = { id: string; title: string; qty: number };
+      type State = { items: Item[] };
+      type Action = { type: 'add'; item: { id: string; title: string } } | { type: 'remove'; id: string } | { type: 'clear' };
+
+      export function cartReducer(state: State, action: Action): State {
+        switch (action.type) {
+          case 'add': {
+            const exists = state.items.some((i) => i.id === action.item.id);
+            return {
+              items: exists
+                ? state.items.map((i) => (i.id === action.item.id ? { ...i, qty: i.qty + 1 } : i))
+                : [...state.items, { ...action.item, qty: 1 }],
+            };
+          }
+          case 'remove':
+            return {
+              items: state.items
+                .map((i) => (i.id === action.id ? { ...i, qty: i.qty - 1 } : i))
+                .filter((i) => i.qty > 0),
+            };
+          case 'clear':
+            return { items: [] };
+          default:
+            return state;
+        }
+      }
+    tests: |
+      import { cartReducer } from './solution';
+
+      const coffee = { id: 'c', title: 'Кава' };
+      test('додає і збільшує кількість', () => {
+        let s = cartReducer({ items: [] }, { type: 'add', item: coffee });
+        s = cartReducer(s, { type: 'add', item: coffee });
+        expect(s.items).toEqual([{ id: 'c', title: 'Кава', qty: 2 }]);
+      });
+      test('remove зменшує і прибирає на нулі', () => {
+        let s = { items: [{ id: 'c', title: 'Кава', qty: 1 }] };
+        s = cartReducer(s, { type: 'remove', id: 'c' });
+        expect(s.items).toEqual([]);
+      });
+      test('не мутує стан', () => {
+        const s = { items: [{ id: 'c', title: 'Кава', qty: 1 }] };
+        const next = cartReducer(s, { type: 'add', item: coffee });
+        expect(s.items[0].qty).toBe(1);
+        expect(next).not.toBe(s);
+      });
+      test('clear і невідома дія', () => {
+        const s = { items: [{ id: 'c', title: 'Кава', qty: 3 }] };
+        expect(cartReducer(s, { type: 'clear' })).toEqual({ items: [] });
+        expect(cartReducer(s, { type: 'unknown' } as any)).toBe(s);
+      });
+  - id: hooks-context
+    variants: [{"ThemeProvider":"ThemeRoot","ThemeButton":"ThemeToggle"},{"ThemeButton":"ModeSwitch"}]
+    order: 7
+    type: code
+    language: tsx
+    title: Тема через контекст
+    difficulty: 3
+    prompt: |
+      Створіть `ThemeProvider` (стан `'light' | 'dark'`, за замовчуванням `light`) і хук `useTheme()`, що повертає `{ theme, toggle }`.
+      Якщо `useTheme` викликано поза провайдером — кидати помилку `useTheme must be used within ThemeProvider`.
+      Компонент `ThemeButton` показує кнопку з текстом «Тема: light» і перемикає тему.
+    starter: |
+      export function ThemeProvider({ children }: { children: React.ReactNode }) {
+        return <>{children}</>;
+      }
+
+      export function useTheme() {
+        return { theme: 'light', toggle: () => {} };
+      }
+
+      export function ThemeButton() {
+        const { theme, toggle } = useTheme();
+        return <button onClick={toggle}>Тема: {theme}</button>;
+      }
+
+      export const Preview = () => (
+        <ThemeProvider>
+          <ThemeButton />
+        </ThemeProvider>
+      );
+    solution: |
+      import { createContext, useContext, useMemo, useState } from 'react';
+
+      type Theme = 'light' | 'dark';
+      const ThemeContext = createContext<{ theme: Theme; toggle: () => void } | null>(null);
+
+      export function ThemeProvider({ children }: { children: React.ReactNode }) {
+        const [theme, setTheme] = useState<Theme>('light');
+        const value = useMemo(() => ({ theme, toggle: () => setTheme((t) => (t === 'light' ? 'dark' : 'light')) }), [theme]);
+        return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+      }
+
+      export function useTheme() {
+        const ctx = useContext(ThemeContext);
+        if (!ctx) throw new Error('useTheme must be used within ThemeProvider');
+        return ctx;
+      }
+
+      export function ThemeButton() {
+        const { theme, toggle } = useTheme();
+        return <button onClick={toggle}>Тема: {theme}</button>;
+      }
+
+      export const Preview = () => (
+        <ThemeProvider>
+          <ThemeButton />
+        </ThemeProvider>
+      );
+    tests: |
+      import { fireEvent, render, renderHook, screen } from '@testing-library/react';
+      import { ThemeButton, ThemeProvider, useTheme } from './solution';
+
+      test('перемикає тему', () => {
+        render(
+          <ThemeProvider>
+            <ThemeButton />
+          </ThemeProvider>,
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Тема: light' }));
+        expect(screen.getByRole('button')).toHaveTextContent('Тема: dark');
+      });
+      test('помилка поза провайдером', () => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        expect(() => renderHook(() => useTheme())).toThrow('useTheme must be used within ThemeProvider');
+        spy.mockRestore();
+      });
+  - id: hooks-memo-quiz
+    order: 8
+    type: quiz
+    title: Мемоізація
+    difficulty: 4
+    prompt: "Коли useCallback для обробника справді має сенс? (кілька відповідей)"
+    options:
+      - Завжди, для кожної функції
+      - Функцію передають у дочірній компонент, загорнутий у React.memo
+      - Функція є залежністю useEffect
+      - Функція використовується лише в onClick звичайної кнопки
+    answer: [1, 2]
+  - id: hooks-debounced
+    variants: [{"useDebouncedValue":"useDebounce","Search":"SearchBox"},{"useDebouncedValue":"useLaggedValue","Search":"Finder"}]
+    order: 9
+    type: code
+    language: tsx
+    title: useDebouncedValue
+    difficulty: 4
+    prompt: |
+      Напишіть хук `useDebouncedValue<T>(value: T, ms: number): T`, що повертає значення лише після `ms` мс без змін (з cleanup таймера).
+      Компонент `Search({ onSearch })` має поле «Пошук» і викликає `onSearch(query)` з дебаунсом 300 мс (і не викликає для порожнього рядка).
+    starter: |
+      export function useDebouncedValue<T>(value: T, ms: number): T {
+        return value;
+      }
+
+      export function Search({ onSearch }: { onSearch: (q: string) => void }) {
+        return (
+          <label>
+            Пошук
+            <input onChange={(e) => onSearch(e.target.value)} />
+          </label>
+        );
+      }
+
+      export const Preview = () => <Search onSearch={(q) => console.log('пошук:', q)} />;
+    solution: |
+      import { useEffect, useState } from 'react';
+
+      export function useDebouncedValue<T>(value: T, ms: number): T {
+        const [debounced, setDebounced] = useState(value);
+        useEffect(() => {
+          const t = setTimeout(() => setDebounced(value), ms);
+          return () => clearTimeout(t);
+        }, [value, ms]);
+        return debounced;
+      }
+
+      export function Search({ onSearch }: { onSearch: (q: string) => void }) {
+        const [query, setQuery] = useState('');
+        const debounced = useDebouncedValue(query, 300);
+        useEffect(() => {
+          if (debounced) onSearch(debounced);
+        }, [debounced, onSearch]);
+        return (
+          <label>
+            Пошук
+            <input value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+        );
+      }
+
+      export const Preview = () => <Search onSearch={(q) => console.log('пошук:', q)} />;
+    tests: |
+      import { act, fireEvent, render, screen } from '@testing-library/react';
+      import { Search } from './solution';
+
+      const sleep = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+      test('один виклик після паузи з останнім значенням', async () => {
+        const onSearch = vi.fn();
+        render(<Search onSearch={onSearch} />);
+        const input = screen.getByLabelText('Пошук');
+        for (const q of ['r', 're', 'rea', 'react']) {
+          fireEvent.change(input, { target: { value: q } });
+          await sleep(50);
+        }
+        expect(onSearch).not.toHaveBeenCalled();
+        await sleep(400);
+        expect(onSearch).toHaveBeenCalledTimes(1);
+        expect(onSearch).toHaveBeenCalledWith('react');
+      });
+  - id: hooks-in-project
+    order: 10
+    type: open
+    title: Ефекти у своєму проєкті
+    difficulty: 4
+    prompt: Пройдіться по useEffect у своєму коді.
+    checklist:
+      - Кожна підписка, таймер чи слухач має cleanup
+      - Прибрав ефекти, які лише обчислюють дані з props або стану
+      - Повторювану логіку завантаження винес у власний хук або бібліотеку

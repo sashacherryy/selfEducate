@@ -1,0 +1,288 @@
+id: sql-select
+title: "SQL: вибірка даних"
+level: intern
+area: database
+summary: SELECT, WHERE, логіка NULL, сортування й пагінація, CASE, INSERT/UPDATE/DELETE з RETURNING — у PostgreSQL прямо в браузері.
+prerequisites: []
+tags: [postgresql]
+estimatedHours: 2
+cheatsheet:
+  - "Порядок виконання: FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT."
+  - "NULL порівнюють лише через `IS NULL` / `IS NOT NULL`."
+  - "`COALESCE(x, 'замість NULL')`."
+  - "AND сильніший за OR — ставте дужки."
+  - "Пагінація: `ORDER BY ..., id LIMIT n OFFSET m`."
+  - "`CASE WHEN ... THEN ... ELSE ... END` — умова в SELECT."
+  - "`UPDATE ... WHERE ... RETURNING ...`"
+cards:
+  - q: Що поверне WHERE phone = NULL?
+    a: Жодного рядка — порівняння з NULL дає NULL. Треба WHERE phone IS NULL.
+  - q: Чому псевдонім із SELECT не працює у WHERE?
+    a: WHERE виконується раніше за SELECT, псевдоніма ще не існує.
+  - q: Як обчислюється a OR b AND c?
+    a: Як a OR (b AND c), бо AND має вищий пріоритет.
+  - q: Чому пагінації потрібен ORDER BY з унікальною колонкою?
+    a: Без нього порядок не гарантований, і рядки можуть дублюватися або губитися між сторінками.
+  - q: Навіщо RETURNING?
+    a: Повертає змінені рядки з INSERT/UPDATE/DELETE без окремого SELECT.
+  - q: Що робить COALESCE?
+    a: Повертає перший аргумент, який не NULL.
+tasks:
+  - id: sql-null-quiz
+    order: 1
+    type: quiz
+    title: NULL у фільтрі
+    difficulty: 1
+    required: true
+    prompt: "У таблиці 10 клієнтів: 4 з Києва, 3 зі Львова, у 3 місто не вказане (NULL). Скільки рядків поверне `SELECT * FROM customers WHERE city <> 'Київ'`?"
+    options: ["6", "3", "10", "0"]
+    answer: [1]
+    explanation: Для NULL умова city <> 'Київ' дає NULL, а WHERE пропускає лише TRUE. Тож залишаються тільки 3 львівʼяни.
+  - id: sql-exec-order
+    order: 2
+    type: order
+    title: Як виконується SELECT
+    difficulty: 1
+    prompt: Розставте частини запиту в порядку, у якому їх логічно виконує PostgreSQL.
+    items:
+      - FROM
+      - WHERE
+      - GROUP BY
+      - HAVING
+      - SELECT
+      - ORDER BY
+      - LIMIT
+  - id: sql-first-select
+    variants: [{"products":"goods"},{"products":"items"}]
+    order: 3
+    type: code
+    language: sql
+    title: Перша вибірка
+    difficulty: 1
+    required: true
+    prompt: Виведіть `name` і `price` усіх чаїв (`category = 'tea'`), від найдорожчого до найдешевшого.
+    setup: &shop |
+      CREATE TABLE products (id int PRIMARY KEY, name text NOT NULL, category text NOT NULL, price int NOT NULL, stock int NOT NULL);
+      INSERT INTO products VALUES
+        (1, 'Зелений чай Сенча', 'tea', 180, 12),
+        (2, 'Чорний чай Ассам', 'tea', 150, 3),
+        (3, 'Улун Те Гуань Інь', 'tea', 320, 0),
+        (4, 'Кава Ефіопія', 'coffee', 420, 8),
+        (5, 'Кава Колумбія', 'coffee', 390, 2),
+        (6, 'Френч-прес', 'gear', 650, 5),
+        (7, 'Кемекс', 'gear', 1200, 1),
+        (8, 'Матча церемоніальна', 'tea', 540, 7);
+      CREATE TABLE customers (id int PRIMARY KEY, name text NOT NULL, city text, phone text);
+      INSERT INTO customers VALUES
+        (1, 'Олена', 'Київ', '+380501112233'),
+        (2, 'Андрій', 'Львів', NULL),
+        (3, 'Ірина', NULL, '+380671234567'),
+        (4, 'Максим', 'Київ', NULL);
+    starter: |
+      SELECT * FROM products;
+    solution: |
+      SELECT name, price
+      FROM products
+      WHERE category = 'tea'
+      ORDER BY price DESC;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('чаї від найдорожчого', async () => {
+        expect(await run()).toEqual([
+          { name: 'Матча церемоніальна', price: 540 },
+          { name: 'Улун Те Гуань Інь', price: 320 },
+          { name: 'Зелений чай Сенча', price: 180 },
+          { name: 'Чорний чай Ассам', price: 150 },
+        ]);
+      });
+  - id: sql-and-or
+    variants: [{"products":"goods"},{"products":"items"}]
+    order: 4
+    type: code
+    language: sql
+    title: AND, OR і дужки
+    difficulty: 2
+    prompt: |
+      Виведіть `id` і `name` (за зростанням `id`) товарів, що підходять під **хоча б одну** умову:
+      - є в наявності (`stock > 0`), категорія `tea` або `coffee` і ціна від 150 до 400 включно;
+      - категорія `gear` і ціна менша за 1000.
+    setup: *shop
+    starter: |
+      SELECT id, name
+      FROM products
+      WHERE stock > 0 AND category = 'tea' OR category = 'coffee' AND price BETWEEN 150 AND 400 OR category = 'gear'
+      ORDER BY id;
+    solution: |
+      SELECT id, name
+      FROM products
+      WHERE (stock > 0 AND category IN ('tea', 'coffee') AND price BETWEEN 150 AND 400)
+         OR (category = 'gear' AND price < 1000)
+      ORDER BY id;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('правильні товари', async () => {
+        const rows = await run<{ id: number }>();
+        expect(rows.map((r) => r.id)).toEqual([1, 2, 5, 6]);
+      });
+      test('колонки id і name', async () => {
+        const rows = await run();
+        expect(Object.keys(rows[0]!)).toEqual(['id', 'name']);
+      });
+  - id: sql-coalesce
+    variants: [{"customers":"clients"},{"customers":"buyers"}]
+    order: 5
+    type: code
+    language: sql
+    title: Робота з NULL
+    difficulty: 2
+    prompt: |
+      Для кожного клієнта (за `id`) виведіть:
+      - `name`;
+      - `city` — місто або `'—'`, якщо не вказане;
+      - `has_phone` — `true`, якщо телефон є.
+    setup: *shop
+    starter: |
+      SELECT name, city, phone = NULL AS has_phone
+      FROM customers
+      ORDER BY id;
+    solution: |
+      SELECT name, COALESCE(city, '—') AS city, phone IS NOT NULL AS has_phone
+      FROM customers
+      ORDER BY id;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('NULL замінено і телефони визначено', async () => {
+        expect(await run()).toEqual([
+          { name: 'Олена', city: 'Київ', has_phone: true },
+          { name: 'Андрій', city: 'Львів', has_phone: false },
+          { name: 'Ірина', city: '—', has_phone: true },
+          { name: 'Максим', city: 'Київ', has_phone: false },
+        ]);
+      });
+  - id: sql-pagination
+    variants: [{"products":"goods"},{"products":"items"}]
+    order: 6
+    type: code
+    language: sql
+    title: Друга сторінка
+    difficulty: 2
+    prompt: |
+      Каталог показує товари від найдорожчого, по 3 на сторінку. Виведіть `id`, `name`, `price` **другої** сторінки.
+      Додайте `id` другою колонкою сортування, щоб порядок був однозначним.
+    setup: *shop
+    starter: |
+      SELECT id, name, price
+      FROM products
+      LIMIT 3;
+    solution: |
+      SELECT id, name, price
+      FROM products
+      ORDER BY price DESC, id
+      LIMIT 3 OFFSET 3;
+    tests: |
+      import { run, source } from 'learn:sql';
+
+      test('друга сторінка', async () => {
+        const rows = await run<{ id: number }>();
+        expect(rows.map((r) => r.id)).toEqual([4, 5, 3]);
+      });
+      test('є тай-брейкер за id', () => {
+        expect(source()).toMatch(/ORDER\s+BY\s+price\s+DESC\s*,\s*id/i);
+      });
+  - id: sql-case
+    variants: [{"products":"goods"},{"products":"items"}]
+    order: 7
+    type: code
+    language: sql
+    title: CASE для категорій цін
+    difficulty: 3
+    prompt: |
+      Виведіть `name`, `price` і `tier` для всіх товарів за зростанням ціни:
+      `tier` = `'бюджет'` для ціни до 200 (не включно), `'середній'` — до 500 (не включно), інакше `'преміум'`.
+    setup: *shop
+    starter: |
+      SELECT name, price, 'бюджет' AS tier
+      FROM products
+      ORDER BY price;
+    solution: |
+      SELECT name, price,
+        CASE
+          WHEN price < 200 THEN 'бюджет'
+          WHEN price < 500 THEN 'середній'
+          ELSE 'преміум'
+        END AS tier
+      FROM products
+      ORDER BY price;
+    tests: |
+      import { run } from 'learn:sql';
+
+      test('рівні цін', async () => {
+        const rows = await run<{ price: number; tier: string }>();
+        expect(rows.map((r) => `${r.price}:${r.tier}`)).toEqual([
+          '150:бюджет', '180:бюджет', '320:середній', '390:середній',
+          '420:середній', '540:преміум', '650:преміум', '1200:преміум',
+        ]);
+      });
+  - id: sql-limit-quiz
+    order: 8
+    type: quiz
+    title: LIMIT без ORDER BY
+    difficulty: 3
+    prompt: "API повертає `SELECT * FROM orders LIMIT 20 OFFSET 20`. Користувачі скаржаться, що на різних сторінках бачать одні й ті самі замовлення. Чому?"
+    options:
+      - OFFSET у PostgreSQL рахується з 1
+      - Без ORDER BY порядок рядків не гарантований і може змінюватися між запитами
+      - LIMIT кешує результат
+      - Треба писати FETCH FIRST замість LIMIT
+    answer: [1]
+  - id: sql-update-returning
+    variants: [{"products":"goods"},{"products":"items"}]
+    order: 9
+    type: code
+    language: sql
+    title: UPDATE з RETURNING
+    difficulty: 3
+    prompt: |
+      Знижка 10% на каву (`coffee`), якої лишилося менше 10 одиниць: ціна = `price * 9 / 10` (ціле ділення).
+      Поверніть через `RETURNING` колонки `id` і `price` змінених рядків. Інші товари не чіпайте.
+    setup: *shop
+    starter: |
+      UPDATE products SET price = price * 9 / 10
+      RETURNING id, price;
+    solution: |
+      UPDATE products
+      SET price = price * 9 / 10
+      WHERE category = 'coffee' AND stock < 10
+      RETURNING id, price;
+    tests: |
+      import { freshDb, query, run } from 'learn:sql';
+
+      beforeEach(async () => {
+        await freshDb();
+      });
+
+      test('повертає змінені рядки', async () => {
+        const rows = await run<{ id: number; price: number }>();
+        expect([...rows].sort((a, b) => a.id - b.id)).toEqual([
+          { id: 4, price: 378 },
+          { id: 5, price: 351 },
+        ]);
+      });
+      test('інші товари без змін', async () => {
+        await run();
+        const rest = await query<{ total: number }>(`SELECT sum(price)::int AS total FROM products WHERE category <> 'coffee'`);
+        expect(rest[0]!.total).toBe(180 + 150 + 320 + 650 + 1200 + 540);
+      });
+  - id: sql-select-in-project
+    order: 10
+    type: open
+    title: Запити у своєму проєкті
+    difficulty: 3
+    prompt: Знайдіть у своєму проєкті кілька SQL-запитів (або запитів ORM) і перевірте їх.
+    checklist:
+      - Немає SELECT * там, де потрібні кілька колонок
+      - Пагінація має ORDER BY з унікальним тай-брейкером
+      - Фільтри з «не дорівнює» враховують NULL

@@ -1,0 +1,563 @@
+id: html-forms
+title: HTML-форми
+level: intern
+area: frontend
+summary: form, label, типи полів і атрибути, name і autocomplete, нативна валідація і Constraint Validation API, GET і POST, FormData, доступні помилки, межа між браузерною і серверною перевіркою.
+prerequisites: [html-semantics]
+tags: [html]
+estimatedHours: 3
+cheatsheet:
+  - "Кожне поле: `label`, `name`, правильний `type` і `autocomplete`."
+  - "`<button>` у формі за замовчуванням submit; інші кнопки — `type=\"button\"`."
+  - "Радіокнопки й прапорці групуються у `fieldset` з `legend`."
+  - "Правила в розмітці: `required`, `minlength`, `pattern`, `min`; стан — `input.validity`."
+  - "GET — дані в адресі (пошук, фільтри); POST — у тілі (зміни); файли — multipart."
+  - "Помилка поля: `aria-invalid` + текст через `aria-describedby`, фокус на перше невалідне."
+  - "Браузерна валідація — для зручності; сервер перевіряє все заново."
+cards:
+  - q: Чому поле без атрибута name не потрапляє на сервер?
+    a: Форма надсилає пари name=value; без name у поля немає ключа, і браузер його пропускає.
+  - q: Який тип у button усередині form за замовчуванням і чим це небезпечно?
+    a: submit — кнопка «Показати пароль» без type="button" надішле форму.
+  - q: Чим setCustomValidity відрізняється від атрибутів required чи pattern?
+    a: Він робить поле невалідним з вашим текстом за довільною логікою (наприклад, логін зайнятий); порожній рядок знімає помилку.
+  - q: Коли форма має відправлятися методом GET?
+    a: "Коли вона лише читає дані (пошук, фільтри): параметри потрапляють в адресу, результат можна зберегти й поділитися посиланням."
+  - q: Як повʼязати текст помилки з полем для скринрідера?
+    a: Дати тексту id і вказати його в aria-describedby поля, а саме поле позначити aria-invalid="true".
+  - q: Що надсилає невідмічений прапорець і вимкнене поле?
+    a: "Нічого: невідмічений checkbox і disabled-поле не потрапляють у дані форми."
+tasks:
+  - id: forms-button-type
+    order: 1
+    type: quiz
+    title: Кнопка, що надсилає форму
+    difficulty: 1
+    required: true
+    prompt: "У формі є `<button>Показати пароль</button>` без атрибута type. Що станеться після кліку?"
+    options:
+      - Нічого, кнопка без type нічого не робить
+      - Форма буде надіслана, бо type за замовчуванням submit
+      - Пароль стане видимим автоматично
+      - Форма очиститься, бо type за замовчуванням reset
+    answer: [1]
+    explanation: Кнопки, які не мають надсилати форму, завжди позначайте type="button".
+  - id: forms-login
+    variants: [{"/login":"/signin","Увійти":"Вхід"},{"/login":"/auth","Увійти":"Продовжити"}]
+    order: 2
+    type: code
+    language: html
+    title: Форма входу
+    difficulty: 1
+    required: true
+    prompt: |
+      Перетворіть заготовку на справжню форму входу:
+      - `form` надсилає дані методом POST на `/login`;
+      - поле з підписом «Email»: `type="email"`, `name="email"`, `autocomplete="email"`, обовʼязкове;
+      - поле з підписом «Пароль»: `type="password"`, `name="password"`, `autocomplete="current-password"`, обовʼязкове, щонайменше 8 символів;
+      - кнопка відправки «Увійти».
+      Підписи мають бути справжніми `label`, а не `placeholder`.
+    starter: |
+      <div class="login">
+        <input placeholder="Email">
+        <input placeholder="Пароль">
+        <div class="btn" onclick="login()">Увійти</div>
+      </div>
+    solution: |
+      <form action="/login" method="post">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email" required>
+
+        <label for="password">Пароль</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required minlength="8">
+
+        <button type="submit">Увійти</button>
+      </form>
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      const form = () => page.root.querySelector('form') as HTMLFormElement;
+      const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+      test('форма надсилає POST на /login', () => {
+        expect(form().getAttribute('method')?.toLowerCase()).toBe('post');
+        expect(form().getAttribute('action')).toBe('/login');
+      });
+      test('поле Email', () => {
+        const el = field('Email');
+        expect([el.type, el.name, el.autocomplete, el.required]).toEqual(['email', 'email', 'email', true]);
+      });
+      test('поле Пароль', () => {
+        const el = field('Пароль');
+        expect([el.type, el.name, el.autocomplete, el.required, el.minLength]).toEqual(['password', 'password', 'current-password', true, 8]);
+      });
+      test('кнопка відправки належить формі', () => {
+        const button = screen.getByRole('button', { name: 'Увійти' }) as HTMLButtonElement;
+        expect(button.type).toBe('submit');
+        expect(button.form).toBe(form());
+      });
+      test('порожня форма невалідна, заповнена — валідна', () => {
+        expect(form().checkValidity()).toBe(false);
+        field('Email').value = 'ann@example.com';
+        field('Пароль').value = 'correct-horse';
+        expect(form().checkValidity()).toBe(true);
+      });
+  - id: forms-search
+    variants: [{"Розділ":"Категорія","category":"section"},{"Розділ":"Жанр","category":"genre"}]
+    order: 3
+    type: code
+    language: html
+    title: Форма пошуку з фільтром
+    difficulty: 2
+    prompt: |
+      Зробіть форму пошуку, результат якої можна зберегти посиланням:
+      - `form` з `role="search"`, `action="/search"`, метод GET;
+      - поле з підписом «Що шукаєте»: `type="search"`, `name="q"`;
+      - список із підписом «Розділ»: `name="category"`, варіанти зі значеннями `all` («Усі», вибрано за замовчуванням), `books` («Книги»), `music` («Музика»);
+      - кнопка «Знайти».
+      Порядок полів: спершу пошук, потім розділ.
+    starter: |
+      <div class="search">
+        <input placeholder="Що шукаєте">
+        <button onclick="search()">Знайти</button>
+      </div>
+    solution: |
+      <form role="search" action="/search" method="get">
+        <label for="q">Що шукаєте</label>
+        <input id="q" name="q" type="search">
+
+        <label for="category">Розділ</label>
+        <select id="category" name="category">
+          <option value="all">Усі</option>
+          <option value="books">Книги</option>
+          <option value="music">Музика</option>
+        </select>
+
+        <button type="submit">Знайти</button>
+      </form>
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      const form = () => screen.getByRole('search') as HTMLFormElement;
+
+      test('форма пошуку методом GET на /search', () => {
+        expect(form().tagName).toBe('FORM');
+        expect(form().method).toBe('get');
+        expect(form().getAttribute('action')).toBe('/search');
+      });
+      test('поле пошуку', () => {
+        const q = screen.getByLabelText('Що шукаєте') as HTMLInputElement;
+        expect([q.type, q.name]).toEqual(['search', 'q']);
+      });
+      test('список розділів', () => {
+        const select = screen.getByLabelText('Розділ') as HTMLSelectElement;
+        expect(select.name).toBe('category');
+        expect([...select.options].map((o) => o.value)).toEqual(['all', 'books', 'music']);
+        expect(select.value).toBe('all');
+      });
+      test('дані кодуються в адресу', () => {
+        (screen.getByLabelText('Що шукаєте') as HTMLInputElement).value = 'кава';
+        (screen.getByLabelText('Розділ') as HTMLSelectElement).value = 'books';
+        const params = new URLSearchParams(new FormData(form()) as unknown as Record<string, string>);
+        expect([...params.keys()]).toEqual(['q', 'category']);
+        expect(params.get('q')).toBe('кава');
+        expect(params.get('category')).toBe('books');
+        expect(screen.getByRole('button', { name: 'Знайти' })).toHaveAttribute('type', 'submit');
+        expect(page.root.querySelectorAll('form')).toHaveLength(1);
+      });
+  - id: forms-submit-order
+    order: 4
+    type: order
+    title: Що відбувається під час відправки
+    difficulty: 2
+    prompt: Користувач натискає кнопку «Надіслати» у звичайній HTML-формі. Розставте кроки.
+    items:
+      - Браузер перевіряє обмеження всіх полів (required, type, pattern…)
+      - Якщо є помилка — фокус на першому невалідному полі, відправку зупинено
+      - Настає подія submit, де обробник може викликати preventDefault
+      - Браузер кодує пари name=value і надсилає запит
+      - Сервер перевіряє дані ще раз і відповідає
+  - id: forms-registration
+    variants: [{"Тариф":"Підписка","Профі":"Преміум","plan":"tier"},{"Тариф":"Пакет","Профі":"Бізнес","plan":"package"}]
+    order: 5
+    type: code
+    language: html
+    title: Реєстрація з нативною валідацією
+    difficulty: 2
+    required: true
+    prompt: |
+      Зверстайте форму реєстрації лише засобами HTML (без JavaScript):
+      - «Імʼя»: обовʼязкове, `name="name"`, `autocomplete="name"`;
+      - «Email»: `type="email"`, обовʼязкове, `name="email"`, `autocomplete="email"`;
+      - «Телефон»: `type="tel"`, `name="phone"`, `autocomplete="tel"`, формат `+380` і 9 цифр через `pattern`;
+      - «Пароль»: `type="password"`, обовʼязкове, щонайменше 8 символів, `name="password"`, `autocomplete="new-password"`;
+      - група радіокнопок «Тариф» у `fieldset` з `legend`: «Базовий» (`value="basic"`, вибрано за замовчуванням) і «Профі» (`value="pro"`), `name="plan"`;
+      - обовʼязковий прапорець «Погоджуюсь з умовами» (`name="terms"`);
+      - кнопка «Зареєструватися».
+    starter: |
+      <form>
+        <input placeholder="Імʼя">
+        <input placeholder="Email">
+        <input placeholder="Телефон">
+        <input placeholder="Пароль">
+        <button>Зареєструватися</button>
+      </form>
+    solution: |
+      <form action="/register" method="post">
+        <label for="name">Імʼя</label>
+        <input id="name" name="name" autocomplete="name" required>
+
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email" required>
+
+        <label for="phone">Телефон</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" pattern="\+380\d{9}">
+
+        <label for="password">Пароль</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+
+        <fieldset>
+          <legend>Тариф</legend>
+          <label><input type="radio" name="plan" value="basic" checked> Базовий</label>
+          <label><input type="radio" name="plan" value="pro"> Профі</label>
+        </fieldset>
+
+        <label><input type="checkbox" name="terms" required> Погоджуюсь з умовами</label>
+
+        <button type="submit">Зареєструватися</button>
+      </form>
+    tests: |
+      import { screen, within } from '@testing-library/dom';
+      import page from './solution';
+
+      const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+      const form = () => page.root.querySelector('form') as HTMLFormElement;
+
+      test('текстові поля з підписами, name і autocomplete', () => {
+        expect([field('Імʼя').name, field('Імʼя').autocomplete, field('Імʼя').required]).toEqual(['name', 'name', true]);
+        expect([field('Email').type, field('Email').autocomplete, field('Email').required]).toEqual(['email', 'email', true]);
+        expect([field('Пароль').type, field('Пароль').autocomplete, field('Пароль').minLength]).toEqual(['password', 'new-password', 8]);
+      });
+      test('телефон перевіряється шаблоном', () => {
+        const phone = field('Телефон');
+        expect([phone.type, phone.name, phone.autocomplete]).toEqual(['tel', 'phone', 'tel']);
+        phone.value = '0501234567';
+        expect(phone.validity.patternMismatch).toBe(true);
+        phone.value = '+380501234567';
+        expect(phone.validity.valid).toBe(true);
+      });
+      test('група тарифів з legend', () => {
+        const group = screen.getByRole('group', { name: 'Тариф' });
+        const radios = within(group).getAllByRole('radio') as HTMLInputElement[];
+        expect(radios.map((r) => [r.name, r.value, r.checked])).toEqual([
+          ['plan', 'basic', true],
+          ['plan', 'pro', false],
+        ]);
+        expect(within(group).getByLabelText('Профі')).toBe(radios[1]);
+      });
+      test('форма валідна лише з усіма даними і згодою', () => {
+        field('Імʼя').value = 'Оля';
+        field('Email').value = 'olya@example.com';
+        field('Пароль').value = 'very-secret';
+        field('Телефон').value = '';
+        const terms = field('Погоджуюсь з умовами');
+        expect(terms.name).toBe('terms');
+        expect(form().checkValidity()).toBe(false);
+        terms.checked = true;
+        expect(form().checkValidity()).toBe(true);
+        expect(screen.getByRole('button', { name: 'Зареєструватися' })).toHaveAttribute('type', 'submit');
+      });
+  - id: forms-server-quiz
+    order: 6
+    type: quiz
+    title: Що достатньо перевірити в браузері
+    difficulty: 3
+    prompt: "У формі є `required`, `type=\"email\"`, `minlength=\"8\"` і `max=\"10\"` для кількості товару. Які з цих перевірок можна НЕ повторювати на сервері?"
+    options:
+      - Обовʼязковість полів — браузер не пустить порожню форму
+      - Формат email — його перевіряє type="email"
+      - Ліміт кількості — його тримає max
+      - "Жодну: запит можна надіслати без браузера, тож сервер перевіряє все"
+    answer: [3]
+    explanation: Браузерна валідація лише допомагає людині. curl, скрипт чи змінена в DevTools розмітка оминуть її повністю.
+  - id: forms-validity-api
+    variants: [{"validateForm":"collectErrors"},{"validateForm":"checkFields"}]
+    order: 7
+    type: code
+    language: dom
+    title: Повідомлення з Constraint Validation API
+    difficulty: 3
+    required: true
+    prompt: |
+      Форма вимкнула стандартні підказки (`novalidate`), щоб показувати свої. Напишіть `validateForm(form)`, що повертає обʼєкт `{ [name поля]: повідомлення }` лише для невалідних полів:
+      - `valueMissing` → «Заповніть поле»;
+      - `typeMismatch` → «Невірний формат»;
+      - `patternMismatch` → текст з атрибута `title` поля (або «Невірний формат», якщо його немає);
+      - `rangeUnderflow` → «Мінімальне значення: N», де N — атрибут `min`;
+      - будь-яка інша причина (наприклад, `setCustomValidity`) → `validationMessage` поля.
+      Перевіряйте в такому порядку. Розмітка форми вже на сторінці (див. вкладку «Тести»).
+    setup: |
+      <form id="signup" novalidate>
+        <label for="f-email">Email</label>
+        <input id="f-email" name="email" type="email" required>
+        <label for="f-phone">Телефон</label>
+        <input id="f-phone" name="phone" type="tel" pattern="\+380\d{9}" title="Формат +380XXXXXXXXX">
+        <label for="f-age">Вік</label>
+        <input id="f-age" name="age" type="number" min="16">
+        <label for="f-nick">Нікнейм</label>
+        <input id="f-nick" name="nick">
+        <button type="submit">Надіслати</button>
+      </form>
+    starter: |
+      export function validateForm(form: HTMLFormElement): Record<string, string> {
+        return {};
+      }
+    solution: |
+      type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+      function messageFor(field: Field): string {
+        const v = field.validity;
+        if (v.valueMissing) return 'Заповніть поле';
+        if (v.typeMismatch) return 'Невірний формат';
+        if (v.patternMismatch) return field.title || 'Невірний формат';
+        if (v.rangeUnderflow) return `Мінімальне значення: ${field.getAttribute('min')}`;
+        return field.validationMessage;
+      }
+
+      export function validateForm(form: HTMLFormElement): Record<string, string> {
+        const errors: Record<string, string> = {};
+        for (const el of Array.from(form.elements)) {
+          const field = el as Field;
+          if (!field.name || !('validity' in field) || field.validity.valid) continue;
+          errors[field.name] = messageFor(field);
+        }
+        return errors;
+      }
+    tests: |
+      import { validateForm } from './solution';
+
+      const form = () => document.getElementById('signup') as HTMLFormElement;
+      const set = (name: string, value: string) => {
+        (form().elements.namedItem(name) as HTMLInputElement).value = value;
+      };
+      beforeEach(() => {
+        form().reset();
+        (form().elements.namedItem('nick') as HTMLInputElement).setCustomValidity('');
+      });
+
+      test('порожня форма: лише обовʼязковий email', () => {
+        expect(validateForm(form())).toEqual({ email: 'Заповніть поле' });
+      });
+      test('невірний формат email', () => {
+        set('email', 'ann');
+        expect(validateForm(form())).toEqual({ email: 'Невірний формат' });
+      });
+      test('шаблон телефону з підказкою з title', () => {
+        set('email', 'ann@example.com');
+        set('phone', '050');
+        expect(validateForm(form())).toEqual({ phone: 'Формат +380XXXXXXXXX' });
+      });
+      test('мінімальний вік', () => {
+        set('email', 'ann@example.com');
+        set('age', '12');
+        expect(validateForm(form())).toEqual({ age: 'Мінімальне значення: 16' });
+      });
+      test('власна помилка і валідна форма', () => {
+        set('email', 'ann@example.com');
+        set('phone', '+380501234567');
+        set('age', '20');
+        (form().elements.namedItem('nick') as HTMLInputElement).setCustomValidity('Нікнейм зайнятий');
+        expect(validateForm(form())).toEqual({ nick: 'Нікнейм зайнятий' });
+        (form().elements.namedItem('nick') as HTMLInputElement).setCustomValidity('');
+        expect(validateForm(form())).toEqual({});
+      });
+  - id: forms-accessible-errors
+    variants: [{"showErrors":"renderErrors"},{"showErrors":"markInvalid"}]
+    order: 8
+    type: code
+    language: dom
+    title: Доступні повідомлення про помилки
+    difficulty: 4
+    prompt: |
+      Напишіть `showErrors(form, errors)`, де `errors` — `{ [name поля]: текст }`. Для кожного поля форми з атрибутом name:
+      - якщо є помилка: `aria-invalid="true"`, одразу після поля — елемент `<p id="<id поля>-error">текст</p>`, а в поля `aria-describedby="<id поля>-error"`;
+      - якщо помилки немає: прибрати `aria-invalid`, `aria-describedby` і елемент з текстом;
+      - повторний виклик оновлює текст, а не додає ще один елемент.
+      Наприкінці перенесіть фокус на перше в документі поле з помилкою.
+    setup: |
+      <form id="profile" novalidate>
+        <label for="f-email">Email</label>
+        <input id="f-email" name="email" type="email">
+        <label for="f-password">Пароль</label>
+        <input id="f-password" name="password" type="password">
+        <button type="submit">Зберегти</button>
+      </form>
+    starter: |
+      export function showErrors(form: HTMLFormElement, errors: Record<string, string>): void {
+        for (const [name, message] of Object.entries(errors)) {
+          alert(`${name}: ${message}`);
+        }
+      }
+    solution: |
+      export function showErrors(form: HTMLFormElement, errors: Record<string, string>): void {
+        let first: HTMLElement | null = null;
+        for (const el of Array.from(form.elements)) {
+          const field = el as HTMLInputElement;
+          if (!field.name) continue;
+          const errorId = `${field.id}-error`;
+          const message = errors[field.name];
+          let note = form.ownerDocument.getElementById(errorId);
+          if (!message) {
+            field.removeAttribute('aria-invalid');
+            field.removeAttribute('aria-describedby');
+            note?.remove();
+            continue;
+          }
+          if (!note) {
+            note = form.ownerDocument.createElement('p');
+            note.id = errorId;
+            field.insertAdjacentElement('afterend', note);
+          }
+          note.textContent = message;
+          field.setAttribute('aria-invalid', 'true');
+          field.setAttribute('aria-describedby', errorId);
+          first ??= field;
+        }
+        first?.focus();
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import { showErrors } from './solution';
+
+      const form = () => document.getElementById('profile') as HTMLFormElement;
+      const email = () => screen.getByLabelText('Email');
+
+      test('поле з помилкою позначене й описане', () => {
+        showErrors(form(), { email: 'Email уже зайнятий' });
+        expect(email()).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByRole('textbox', { name: 'Email', description: 'Email уже зайнятий' })).toBe(email());
+        expect(email().nextElementSibling?.id).toBe('f-email-error');
+      });
+      test('фокус на першому полі з помилкою', () => {
+        showErrors(form(), { password: 'Закороткий пароль', email: 'Невірний email' });
+        expect(document.activeElement).toBe(email());
+        expect(screen.getByLabelText('Пароль')).toHaveAttribute('aria-describedby', 'f-password-error');
+      });
+      test('повторний виклик оновлює текст без дублювання', () => {
+        showErrors(form(), { email: 'Перша' });
+        showErrors(form(), { email: 'Друга' });
+        expect(document.querySelectorAll('#f-email-error')).toHaveLength(1);
+        expect(document.getElementById('f-email-error')).toHaveTextContent('Друга');
+      });
+      test('виправлені поля очищуються', () => {
+        showErrors(form(), { email: 'Помилка', password: 'Помилка' });
+        showErrors(form(), {});
+        expect(email()).not.toHaveAttribute('aria-invalid');
+        expect(email()).not.toHaveAttribute('aria-describedby');
+        expect(document.getElementById('f-email-error')).toBeNull();
+        expect(document.getElementById('f-password-error')).toBeNull();
+      });
+  - id: forms-fetch-submit
+    variants: [{"submitForm":"sendForm","/api/orders":"/api/bookings"},{"submitForm":"postForm","/api/orders":"/api/requests"}]
+    order: 9
+    type: code
+    language: dom
+    title: Відправка через fetch і помилки сервера
+    difficulty: 4
+    prompt: |
+      Напишіть `submitForm(form)`, що надсилає форму без перезавантаження сторінки і повертає результат:
+      - `fetch(form.action, { method: 'POST', body: new FormData(form) })`;
+      - відповідь 2xx → `{ ok: true, data: <JSON відповіді> }`;
+      - 422 → `{ ok: false, errors: <поле errors з JSON> }`;
+      - інший статус → `{ ok: false, errors: { form: 'Помилка сервера, спробуйте пізніше' } }`;
+      - мережева помилка (fetch відхилено) → `{ ok: false, errors: { form: 'Немає звʼязку з сервером' } }`.
+      Поки запит триває, кнопка відправки вимкнена, а повторний виклик одразу повертає `{ ok: false, errors: { form: 'Запит уже надсилається' } }` без нового fetch. Після відповіді кнопка знову активна.
+    setup: |
+      <form action="/api/orders" method="post">
+        <label for="o-name">Імʼя</label>
+        <input id="o-name" name="name" value="Оля">
+        <label for="o-qty">Кількість</label>
+        <input id="o-qty" name="qty" type="number" value="2">
+        <button type="submit">Замовити</button>
+      </form>
+    starter: |
+      export async function submitForm(form: HTMLFormElement) {
+        const res = await fetch(form.action);
+        return { ok: true, data: await res.json() };
+      }
+    solution: |
+      type Result = { ok: true; data: unknown } | { ok: false; errors: Record<string, string> };
+
+      const pending = new WeakSet<HTMLFormElement>();
+
+      export async function submitForm(form: HTMLFormElement): Promise<Result> {
+        if (pending.has(form)) return { ok: false, errors: { form: 'Запит уже надсилається' } };
+        const button = form.querySelector<HTMLButtonElement>('[type="submit"]');
+        pending.add(form);
+        if (button) button.disabled = true;
+        try {
+          const res = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+          if (res.ok) return { ok: true, data: await res.json() };
+          if (res.status === 422) return { ok: false, errors: (await res.json()).errors };
+          return { ok: false, errors: { form: 'Помилка сервера, спробуйте пізніше' } };
+        } catch {
+          return { ok: false, errors: { form: 'Немає звʼязку з сервером' } };
+        } finally {
+          pending.delete(form);
+          if (button) button.disabled = false;
+        }
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import { submitForm } from './solution';
+
+      const form = () => document.querySelector('form') as HTMLFormElement;
+      const button = () => screen.getByRole('button', { name: 'Замовити' }) as HTMLButtonElement;
+      const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+      test('надсилає FormData методом POST на action форми', async () => {
+        const fetchMock = vi.fn(async () => reply(201, { id: 7 }));
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        expect(await submitForm(form())).toEqual({ ok: true, data: { id: 7 } });
+        const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+        expect(new URL(String(url)).pathname).toBe('/api/orders');
+        expect(init.method).toBe('POST');
+        expect((init.body as FormData).get('qty')).toBe('2');
+      });
+      test('422 — помилки полів від сервера', async () => {
+        globalThis.fetch = vi.fn(async () => reply(422, { errors: { qty: 'Немає на складі' } })) as unknown as typeof fetch;
+        expect(await submitForm(form())).toEqual({ ok: false, errors: { qty: 'Немає на складі' } });
+      });
+      test('500 і мережева помилка', async () => {
+        globalThis.fetch = vi.fn(async () => reply(500, {})) as unknown as typeof fetch;
+        expect(await submitForm(form())).toEqual({ ok: false, errors: { form: 'Помилка сервера, спробуйте пізніше' } });
+        globalThis.fetch = vi.fn(async () => {
+          throw new TypeError('Failed to fetch');
+        }) as unknown as typeof fetch;
+        expect(await submitForm(form())).toEqual({ ok: false, errors: { form: 'Немає звʼязку з сервером' } });
+        expect(button().disabled).toBe(false);
+      });
+      test('без подвійної відправки', async () => {
+        const fetchMock = vi.fn(() => new Promise<Response>((r) => setTimeout(() => r(reply(200, { ok: 1 })), 30)));
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        const first = submitForm(form());
+        expect(button().disabled).toBe(true);
+        expect(await submitForm(form())).toEqual({ ok: false, errors: { form: 'Запит уже надсилається' } });
+        expect(await first).toEqual({ ok: true, data: { ok: 1 } });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(button().disabled).toBe(false);
+      });
+  - id: forms-in-project
+    order: 10
+    type: open
+    title: Ревізія форм проєкту
+    difficulty: 4
+    prompt: Візьміть найважливішу форму свого проєкту (вхід, реєстрація, оформлення замовлення) і пройдіть її з клавіатури та DevTools.
+    checklist:
+      - Кожне поле має label, name, правильний type і autocomplete
+      - Кнопки без відправки мають type="button"
+      - Помилки сервера показуються біля полів через aria-describedby, фокус іде на першу помилку
+      - Кнопка блокується на час запиту, подвійна відправка неможлива
+      - Перевірив, що сервер відхиляє ті самі дані, надіслані через curl в обхід форми

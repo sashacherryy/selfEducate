@@ -1,0 +1,707 @@
+id: ddd-building-blocks
+title: "DDD: будівельні блоки"
+level: middle
+area: architecture
+summary: Value Objects, сутності й агрегати з інваріантами, багата модель замість анемічної, доменні події, репозиторії, application і domain services.
+prerequisites: [ts-basics]
+tags: [ddd, typescript]
+estimatedHours: 3
+cheatsheet:
+  - "Value Object: незмінний, рівність за значенням, валідація в фабриці."
+  - "Entity: рівність за id, стан змінюється методами з правилами."
+  - "Aggregate: зміни лише через корінь, одна транзакція — один агрегат."
+  - "Інваріанти — у методах моделі, а не в контролерах."
+  - "Domain event — факт у минулому: `OrderPlaced`; публікувати після save."
+  - "Repository: `get(id)` / `save(aggregate)`, без SQL у домені."
+  - "Domain service — операція над кількома агрегатами."
+cards:
+  - q: Чим Value Object відрізняється від Entity?
+    a: Value Object не має ідентичності, порівнюється за значенням і незмінний; Entity має id і змінний стан.
+  - q: Що таке інваріант агрегата?
+    a: Правило, яке завжди має бути істинним для агрегата, наприклад «оформлене замовлення не можна змінити».
+  - q: Чому на інші агрегати посилаються за id?
+    a: Щоб не змінювати кілька агрегатів в одній транзакції і тримати межі узгодженості чіткими.
+  - q: Коли публікувати доменні події?
+    a: Після успішного збереження агрегата, щоб не повідомити про зміну, якої немає в базі.
+  - q: Що таке анемічна модель?
+    a: Обʼєкти лише з даними без поведінки, а правила — у сервісах; легко порушити інваріанти.
+  - q: Коли потрібен domain service?
+    a: Коли операція природно стосується кількох агрегатів і не належить жодному, наприклад переказ між рахунками.
+tasks:
+  - id: ddd-vo-quiz
+    order: 1
+    type: quiz
+    title: Сутність чи значення
+    difficulty: 1
+    required: true
+    prompt: "Що з переліченого природно моделювати як Value Object? (кілька відповідей)"
+    options: ["Сума грошей з валютою", "Користувач", "Адреса доставки", "Замовлення"]
+    answer: [0, 2]
+    explanation: Гроші й адресу визначає їхнє значення. Користувач і замовлення мають ідентичність, яка зберігається при зміні даних.
+  - id: ddd-use-case-order
+    order: 2
+    type: order
+    title: Шлях команди
+    difficulty: 2
+    prompt: Розставте кроки обробки команди «оформити замовлення» в application service.
+    items:
+      - Контролер перетворює HTTP-запит на команду PlaceOrder
+      - Репозиторій завантажує агрегат Order
+      - Виклик order.place() перевіряє інваріанти і записує подію
+      - Репозиторій зберігає агрегат
+      - Події з агрегата публікуються в шину
+  - id: ddd-money
+    variants: [{"Money":"Amount"},{"Money":"Price"}]
+    order: 3
+    type: code
+    language: ts
+    title: Value Object Money
+    difficulty: 2
+    required: true
+    prompt: |
+      Реалізуйте незмінний `Money`:
+      - зберігає цілі копійки `cents` і `currency`, екземпляр заморожений (`Object.freeze`);
+      - `Money.of(amount, currency)` округлює до копійок; відʼємна сума → `Error('Amount must be non-negative')`;
+      - `add(other)` і `multiply(n)` повертають **нові** обʼєкти; різні валюти → `Error('Currency mismatch')`;
+      - `equals(other)` — за значенням; `toString()` → `"59.97 UAH"`.
+    starter: |
+      export class Money {
+        constructor(public amount: number, public currency: string) {}
+
+        static of(amount: number, currency: string) {
+          return new Money(amount, currency);
+        }
+
+        add(other: Money) {
+          this.amount += other.amount;
+          return this;
+        }
+
+        multiply(n: number) {
+          this.amount *= n;
+          return this;
+        }
+
+        equals(other: Money) {
+          return this === other;
+        }
+
+        toString() {
+          return `${this.amount} ${this.currency}`;
+        }
+      }
+    solution: |
+      export class Money {
+        private constructor(
+          readonly cents: number,
+          readonly currency: string,
+        ) {
+          Object.freeze(this);
+        }
+
+        static of(amount: number, currency: string) {
+          if (amount < 0) throw new Error('Amount must be non-negative');
+          return new Money(Math.round(amount * 100), currency);
+        }
+
+        private same(other: Money) {
+          if (other.currency !== this.currency) throw new Error('Currency mismatch');
+        }
+
+        add(other: Money) {
+          this.same(other);
+          return new Money(this.cents + other.cents, this.currency);
+        }
+
+        multiply(n: number) {
+          return new Money(Math.round(this.cents * n), this.currency);
+        }
+
+        equals(other: Money) {
+          return this.cents === other.cents && this.currency === other.currency;
+        }
+
+        toString() {
+          return `${(this.cents / 100).toFixed(2)} ${this.currency}`;
+        }
+      }
+    tests: |
+      import { Money } from './solution';
+
+      test('без похибок плаваючої коми', () => {
+        expect(Money.of(0.1, 'UAH').add(Money.of(0.2, 'UAH')).equals(Money.of(0.3, 'UAH'))).toBe(true);
+        expect(Money.of(19.99, 'UAH').multiply(3).toString()).toBe('59.97 UAH');
+      });
+      test('незмінність', () => {
+        const a = Money.of(10, 'UAH');
+        const b = a.add(Money.of(5, 'UAH'));
+        expect(a.toString()).toBe('10.00 UAH');
+        expect(b).not.toBe(a);
+        expect(() => {
+          (a as any).cents = 1;
+        }).toThrow();
+      });
+      test('рівність за значенням', () => {
+        expect(Money.of(5, 'UAH').equals(Money.of(5, 'UAH'))).toBe(true);
+        expect(Money.of(5, 'UAH').equals(Money.of(5, 'USD'))).toBe(false);
+      });
+      test('правила', () => {
+        expect(() => Money.of(1, 'UAH').add(Money.of(1, 'USD'))).toThrow('Currency mismatch');
+        expect(() => Money.of(-1, 'UAH')).toThrow('Amount must be non-negative');
+      });
+  - id: ddd-email
+    variants: [{"Email":"EmailAddress","InvalidEmailError":"BadEmailError"},{"Email":"ContactEmail","InvalidEmailError":"EmailFormatError"}]
+    order: 4
+    type: code
+    language: ts
+    title: Value Object Email
+    difficulty: 3
+    prompt: |
+      `Email.create(raw)` обрізає пробіли, переводить у нижній регістр і перевіряє формат `щось@щось.щось` (без пробілів).
+      Невалідний → `InvalidEmailError` (власний клас помилки, `message` = `Invalid email: <raw>`).
+      `value` — нормалізований рядок, `equals` — за значенням, конструктор приватний.
+    starter: |
+      export class InvalidEmailError extends Error {}
+
+      export class Email {
+        constructor(public value: string) {}
+        static create(raw: string) {
+          return new Email(raw);
+        }
+        equals(other: Email) {
+          return this === other;
+        }
+      }
+    solution: |
+      export class InvalidEmailError extends Error {
+        constructor(raw: string) {
+          super(`Invalid email: ${raw}`);
+          this.name = 'InvalidEmailError';
+        }
+      }
+
+      export class Email {
+        private constructor(readonly value: string) {
+          Object.freeze(this);
+        }
+
+        static create(raw: string): Email {
+          const value = String(raw ?? '').trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new InvalidEmailError(raw);
+          return new Email(value);
+        }
+
+        equals(other: Email) {
+          return this.value === other.value;
+        }
+      }
+    tests: |
+      import { Email, InvalidEmailError } from './solution';
+
+      test('нормалізація', () => {
+        expect(Email.create('  Ann@Example.COM ').value).toBe('ann@example.com');
+      });
+      test('рівність за значенням', () => {
+        expect(Email.create('ann@x.io').equals(Email.create('ANN@x.io'))).toBe(true);
+      });
+      test.each(['', 'ann', 'ann@x', 'ann @x.io', '@x.io'])('невалідний: "%s"', (raw) => {
+        expect(() => Email.create(raw)).toThrow(InvalidEmailError);
+      });
+      test('повідомлення помилки', () => {
+        expect(() => Email.create('nope')).toThrow('Invalid email: nope');
+      });
+  - id: ddd-aggregate
+    variants: [{"Order":"Basket"},{"Order":"Purchase"}]
+    order: 5
+    type: code
+    language: ts
+    title: Агрегат Order
+    difficulty: 3
+    required: true
+    prompt: |
+      Реалізуйте агрегат `Order` (`Money` вже є):
+      - `addItem(productId, unitPrice, qty)`: кількість має бути > 0 (`'Quantity must be positive'`); той самий товар — збільшує кількість;
+        не більше 10 різних товарів (`'Too many items'`); після оформлення — `'Order already placed'`;
+      - `items` — копія списку `{ productId, unitPrice, qty }` (зміни копії не впливають на замовлення);
+      - `total()` — сума `unitPrice × qty` (для порожнього — `Money.zero('UAH')`);
+      - `place()` — порожнє не можна (`'Cannot place empty order'`), після — `status === 'placed'`.
+    starter: |
+      export class Money {
+        private constructor(readonly cents: number, readonly currency: string) {
+          Object.freeze(this);
+        }
+        static of(amount: number, currency = 'UAH') {
+          return new Money(Math.round(amount * 100), currency);
+        }
+        static zero(currency = 'UAH') {
+          return new Money(0, currency);
+        }
+        add(o: Money) {
+          if (o.currency !== this.currency) throw new Error('Currency mismatch');
+          return new Money(this.cents + o.cents, this.currency);
+        }
+        multiply(n: number) {
+          return new Money(Math.round(this.cents * n), this.currency);
+        }
+      }
+
+      type Line = { productId: string; unitPrice: Money; qty: number };
+
+      export class Order {
+        items: Line[] = [];
+        status: 'draft' | 'placed' = 'draft';
+        constructor(readonly id: string) {}
+
+        addItem(productId: string, unitPrice: Money, qty: number) {
+          this.items.push({ productId, unitPrice, qty });
+        }
+        total() {
+          return Money.zero();
+        }
+        place() {
+          this.status = 'placed';
+        }
+      }
+    solution: |
+      export class Money {
+        private constructor(readonly cents: number, readonly currency: string) {
+          Object.freeze(this);
+        }
+        static of(amount: number, currency = 'UAH') {
+          return new Money(Math.round(amount * 100), currency);
+        }
+        static zero(currency = 'UAH') {
+          return new Money(0, currency);
+        }
+        add(o: Money) {
+          if (o.currency !== this.currency) throw new Error('Currency mismatch');
+          return new Money(this.cents + o.cents, this.currency);
+        }
+        multiply(n: number) {
+          return new Money(Math.round(this.cents * n), this.currency);
+        }
+      }
+
+      type Line = { productId: string; unitPrice: Money; qty: number };
+
+      export class Order {
+        #lines = new Map<string, Line>();
+        #status: 'draft' | 'placed' = 'draft';
+        constructor(readonly id: string) {}
+
+        get status() {
+          return this.#status;
+        }
+
+        get items(): Line[] {
+          return [...this.#lines.values()].map((l) => ({ ...l }));
+        }
+
+        addItem(productId: string, unitPrice: Money, qty: number) {
+          if (this.#status === 'placed') throw new Error('Order already placed');
+          if (!Number.isInteger(qty) || qty <= 0) throw new Error('Quantity must be positive');
+          const existing = this.#lines.get(productId);
+          if (existing) {
+            existing.qty += qty;
+            return;
+          }
+          if (this.#lines.size >= 10) throw new Error('Too many items');
+          this.#lines.set(productId, { productId, unitPrice, qty });
+        }
+
+        total(): Money {
+          return [...this.#lines.values()].reduce((sum, l) => sum.add(l.unitPrice.multiply(l.qty)), Money.zero());
+        }
+
+        place() {
+          if (this.#status === 'placed') throw new Error('Order already placed');
+          if (this.#lines.size === 0) throw new Error('Cannot place empty order');
+          this.#status = 'placed';
+        }
+      }
+    tests: |
+      import { Money, Order } from './solution';
+
+      test('сума і обʼєднання однакових товарів', () => {
+        const o = new Order('o1');
+        o.addItem('tea', Money.of(180), 2);
+        o.addItem('cup', Money.of(99.5), 1);
+        o.addItem('tea', Money.of(180), 1);
+        expect(o.items).toHaveLength(2);
+        expect(o.items.find((l) => l.productId === 'tea')!.qty).toBe(3);
+        expect(o.total().cents).toBe(18 * 3 * 1000 + 9950);
+      });
+      test('зовнішній код не змінює агрегат в обхід правил', () => {
+        const o = new Order('o2');
+        o.addItem('tea', Money.of(10), 1);
+        o.items[0]!.qty = 1000;
+        o.items.push({ productId: 'x', unitPrice: Money.of(1), qty: 1 });
+        expect(o.total().cents).toBe(1000);
+        expect(() => {
+          (o as any).status = 'placed';
+        }).toThrow();
+      });
+      test('інваріанти', () => {
+        const o = new Order('o3');
+        expect(() => o.addItem('tea', Money.of(1), 0)).toThrow('Quantity must be positive');
+        expect(() => o.place()).toThrow('Cannot place empty order');
+        for (let i = 0; i < 10; i++) o.addItem(`p${i}`, Money.of(1), 1);
+        expect(() => o.addItem('p11', Money.of(1), 1)).toThrow('Too many items');
+        o.addItem('p0', Money.of(1), 1);
+        o.place();
+        expect(o.status).toBe('placed');
+        expect(() => o.addItem('p0', Money.of(1), 1)).toThrow('Order already placed');
+      });
+  - id: ddd-aggregate-quiz
+    order: 6
+    type: quiz
+    title: Межі агрегата
+    difficulty: 3
+    prompt: "Що з цього відповідає правилам агрегатів? (кілька відповідей)"
+    options:
+      - Order зберігає customerId, а не обʼєкт Customer
+      - Зміна Order і Customer в одній транзакції — норма
+      - OrderLine змінюється лише через методи Order
+      - Репозиторій для OrderLine, щоб оновлювати рядки окремо
+    answer: [0, 2]
+  - id: ddd-rich-model
+    variants: [{"BankAccount":"Wallet"},{"BankAccount":"SavingsAccount"}]
+    order: 7
+    type: code
+    language: ts
+    title: Від анемічної до багатої моделі
+    difficulty: 3
+    prompt: |
+      Зараз `BankAccount` — лише дані, а правила в сервісі (і їх легко обійти). Перенесіть поведінку в сутність:
+      - баланс (копійки) приватний, назовні — лише getter `balance`;
+      - `deposit(cents)` і `withdraw(cents)`: сума — додатне ціле (`'Amount must be positive'`), заморожений рахунок — `'Account is frozen'`,
+        списання більше за баланс — `'Insufficient funds'`;
+      - `freeze()`; getter `frozen`; рівність сутностей — `equals(other)` за `id`.
+    starter: |
+      export class BankAccount {
+        balance = 0;
+        frozen = false;
+        constructor(readonly id: string) {}
+      }
+
+      export class AccountService {
+        withdraw(account: BankAccount, cents: number) {
+          account.balance -= cents;
+        }
+      }
+    solution: |
+      export class BankAccount {
+        #balance = 0;
+        #frozen = false;
+        constructor(readonly id: string) {}
+
+        get balance() {
+          return this.#balance;
+        }
+        get frozen() {
+          return this.#frozen;
+        }
+
+        private check(cents: number) {
+          if (!Number.isInteger(cents) || cents <= 0) throw new Error('Amount must be positive');
+          if (this.#frozen) throw new Error('Account is frozen');
+        }
+
+        deposit(cents: number) {
+          this.check(cents);
+          this.#balance += cents;
+        }
+
+        withdraw(cents: number) {
+          this.check(cents);
+          if (cents > this.#balance) throw new Error('Insufficient funds');
+          this.#balance -= cents;
+        }
+
+        freeze() {
+          this.#frozen = true;
+        }
+
+        equals(other: BankAccount) {
+          return other.id === this.id;
+        }
+      }
+    tests: |
+      import { BankAccount } from './solution';
+
+      test('поповнення і списання', () => {
+        const a = new BankAccount('a1');
+        a.deposit(10000);
+        a.withdraw(2550);
+        expect(a.balance).toBe(7450);
+      });
+      test('правила не обійти', () => {
+        const a = new BankAccount('a2');
+        expect(() => a.withdraw(1)).toThrow('Insufficient funds');
+        expect(() => a.deposit(-5)).toThrow('Amount must be positive');
+        expect(() => a.deposit(1.5)).toThrow('Amount must be positive');
+        expect(() => {
+          (a as any).balance = 1_000_000;
+        }).toThrow();
+        expect(a.balance).toBe(0);
+      });
+      test('заморожений рахунок', () => {
+        const a = new BankAccount('a3');
+        a.deposit(100);
+        a.freeze();
+        expect(a.frozen).toBe(true);
+        expect(() => a.withdraw(10)).toThrow('Account is frozen');
+        expect(() => a.deposit(10)).toThrow('Account is frozen');
+      });
+      test('рівність за ідентичністю', () => {
+        const a = new BankAccount('same');
+        const b = new BankAccount('same');
+        b.deposit(500);
+        expect(a.equals(b)).toBe(true);
+        expect(a.equals(new BankAccount('other'))).toBe(false);
+      });
+  - id: ddd-events
+    variants: [{"OrderPlaced":"OrderSubmitted","PlaceOrderHandler":"SubmitOrderHandler"},{"OrderPlaced":"OrderCreated","EventBus":"DomainEvents"}]
+    order: 8
+    type: code
+    language: ts
+    title: Доменні події і application service
+    difficulty: 4
+    required: true
+    prompt: |
+      1. `Order.place()` має записувати подію `{ type: 'OrderPlaced', orderId, totalCents }`; `pullEvents()` повертає накопичені події й очищує список.
+      2. `PlaceOrderHandler(orders, bus).execute(orderId)`: завантажує замовлення (`null` → `Error('Order not found')`), викликає `place()`,
+         **спочатку** зберігає (`orders.save`), **потім** публікує кожну подію (`bus.publish`). Якщо збереження впало — нічого не публікується.
+    starter: |
+      export type OrderPlaced = { type: 'OrderPlaced'; orderId: string; totalCents: number };
+
+      export class Order {
+        #status: 'draft' | 'placed' = 'draft';
+        constructor(readonly id: string, private readonly totalCents: number) {}
+        get status() {
+          return this.#status;
+        }
+        place() {
+          if (this.#status === 'placed') throw new Error('Order already placed');
+          this.#status = 'placed';
+        }
+        pullEvents(): OrderPlaced[] {
+          return [];
+        }
+      }
+
+      export interface OrderRepository {
+        get(id: string): Promise<Order | null>;
+        save(order: Order): Promise<void>;
+      }
+      export interface EventBus {
+        publish(event: OrderPlaced): Promise<void>;
+      }
+
+      export class PlaceOrderHandler {
+        constructor(private readonly orders: OrderRepository, private readonly bus: EventBus) {}
+        async execute(orderId: string) {
+          const order = await this.orders.get(orderId);
+          order!.place();
+          await this.bus.publish({ type: 'OrderPlaced', orderId, totalCents: 0 });
+          await this.orders.save(order!);
+        }
+      }
+    solution: |
+      export type OrderPlaced = { type: 'OrderPlaced'; orderId: string; totalCents: number };
+
+      export class Order {
+        #status: 'draft' | 'placed' = 'draft';
+        #events: OrderPlaced[] = [];
+        constructor(readonly id: string, private readonly totalCents: number) {}
+        get status() {
+          return this.#status;
+        }
+        place() {
+          if (this.#status === 'placed') throw new Error('Order already placed');
+          this.#status = 'placed';
+          this.#events.push({ type: 'OrderPlaced', orderId: this.id, totalCents: this.totalCents });
+        }
+        pullEvents(): OrderPlaced[] {
+          const events = this.#events;
+          this.#events = [];
+          return events;
+        }
+      }
+
+      export interface OrderRepository {
+        get(id: string): Promise<Order | null>;
+        save(order: Order): Promise<void>;
+      }
+      export interface EventBus {
+        publish(event: OrderPlaced): Promise<void>;
+      }
+
+      export class PlaceOrderHandler {
+        constructor(private readonly orders: OrderRepository, private readonly bus: EventBus) {}
+        async execute(orderId: string) {
+          const order = await this.orders.get(orderId);
+          if (!order) throw new Error('Order not found');
+          order.place();
+          await this.orders.save(order);
+          for (const event of order.pullEvents()) await this.bus.publish(event);
+        }
+      }
+    tests: |
+      import { Order, PlaceOrderHandler } from './solution';
+
+      function setup(saveFails = false) {
+        const log: string[] = [];
+        const store = new Map([['o1', new Order('o1', 54000)]]);
+        const orders = {
+          get: vi.fn(async (id: string) => store.get(id) ?? null),
+          save: vi.fn(async () => {
+            if (saveFails) throw new Error('db down');
+            log.push('save');
+          }),
+        };
+        const bus = { publish: vi.fn(async (e: { type: string }) => void log.push(`publish:${e.type}`)) };
+        return { handler: new PlaceOrderHandler(orders, bus), orders, bus, log, store };
+      }
+
+      test('подія записується і забирається один раз', () => {
+        const o = new Order('x', 100);
+        o.place();
+        expect(o.pullEvents()).toEqual([{ type: 'OrderPlaced', orderId: 'x', totalCents: 100 }]);
+        expect(o.pullEvents()).toEqual([]);
+      });
+      test('спочатку збереження, потім публікація', async () => {
+        const { handler, log, bus } = setup();
+        await handler.execute('o1');
+        expect(log).toEqual(['save', 'publish:OrderPlaced']);
+        expect(bus.publish).toHaveBeenCalledWith({ type: 'OrderPlaced', orderId: 'o1', totalCents: 54000 });
+      });
+      test('якщо збереження впало — без публікації', async () => {
+        const { handler, bus } = setup(true);
+        await expect(handler.execute('o1')).rejects.toThrow('db down');
+        expect(bus.publish).not.toHaveBeenCalled();
+      });
+      test('невідоме замовлення', async () => {
+        const { handler, orders } = setup();
+        await expect(handler.execute('nope')).rejects.toThrow('Order not found');
+        expect(orders.save).not.toHaveBeenCalled();
+      });
+  - id: ddd-domain-service
+    variants: [{"TransferService":"MoneyTransfer"},{"TransferService":"FundsMover","Account":"Ledger"}]
+    order: 9
+    type: code
+    language: ts
+    title: Domain service для переказу
+    difficulty: 4
+    prompt: |
+      `Account` уже має правила. Напишіть `TransferService` (ліміт переказу в конструкторі, у копійках):
+      `transfer(from, to, cents)` — різні валюти → `'Currency mismatch'`, понад ліміт → `'Limit exceeded'`,
+      переказ на той самий рахунок → `'Same account'`. Гроші не можуть зникнути: якщо отримувач не може прийняти
+      (заморожений), рахунок відправника **не змінюється** (перевірте `to.canDeposit()` до списання).
+    starter: |
+      export class Account {
+        #balance: number;
+        #frozen = false;
+        constructor(readonly id: string, readonly currency: string, balance = 0) {
+          this.#balance = balance;
+        }
+        get balance() {
+          return this.#balance;
+        }
+        freeze() {
+          this.#frozen = true;
+        }
+        canDeposit() {
+          return !this.#frozen;
+        }
+        deposit(cents: number) {
+          if (this.#frozen) throw new Error('Account is frozen');
+          this.#balance += cents;
+        }
+        withdraw(cents: number) {
+          if (this.#frozen) throw new Error('Account is frozen');
+          if (cents > this.#balance) throw new Error('Insufficient funds');
+          this.#balance -= cents;
+        }
+      }
+
+      export class TransferService {
+        constructor(private readonly limitCents: number) {}
+        transfer(from: Account, to: Account, cents: number) {
+          from.withdraw(cents);
+          to.deposit(cents);
+        }
+      }
+    solution: |
+      export class Account {
+        #balance: number;
+        #frozen = false;
+        constructor(readonly id: string, readonly currency: string, balance = 0) {
+          this.#balance = balance;
+        }
+        get balance() {
+          return this.#balance;
+        }
+        freeze() {
+          this.#frozen = true;
+        }
+        canDeposit() {
+          return !this.#frozen;
+        }
+        deposit(cents: number) {
+          if (this.#frozen) throw new Error('Account is frozen');
+          this.#balance += cents;
+        }
+        withdraw(cents: number) {
+          if (this.#frozen) throw new Error('Account is frozen');
+          if (cents > this.#balance) throw new Error('Insufficient funds');
+          this.#balance -= cents;
+        }
+      }
+
+      export class TransferService {
+        constructor(private readonly limitCents: number) {}
+        transfer(from: Account, to: Account, cents: number) {
+          if (from.id === to.id) throw new Error('Same account');
+          if (from.currency !== to.currency) throw new Error('Currency mismatch');
+          if (cents > this.limitCents) throw new Error('Limit exceeded');
+          if (!to.canDeposit()) throw new Error('Account is frozen');
+          from.withdraw(cents);
+          to.deposit(cents);
+        }
+      }
+    tests: |
+      import { Account, TransferService } from './solution';
+
+      const service = new TransferService(50_000);
+
+      test('успішний переказ', () => {
+        const a = new Account('a', 'UAH', 10_000);
+        const b = new Account('b', 'UAH');
+        service.transfer(a, b, 2_500);
+        expect([a.balance, b.balance]).toEqual([7_500, 2_500]);
+      });
+      test('правила', () => {
+        const a = new Account('a', 'UAH', 100_000);
+        expect(() => service.transfer(a, new Account('u', 'USD'), 100)).toThrow('Currency mismatch');
+        expect(() => service.transfer(a, new Account('b', 'UAH'), 60_000)).toThrow('Limit exceeded');
+        expect(() => service.transfer(a, a, 100)).toThrow('Same account');
+        expect(a.balance).toBe(100_000);
+      });
+      test('гроші не зникають, якщо отримувач заморожений', () => {
+        const a = new Account('a', 'UAH', 10_000);
+        const b = new Account('b', 'UAH');
+        b.freeze();
+        expect(() => service.transfer(a, b, 1_000)).toThrow('Account is frozen');
+        expect(a.balance).toBe(10_000);
+      });
+  - id: ddd-in-project
+    order: 10
+    type: open
+    title: Тактичний DDD у проєкті
+    difficulty: 4
+    prompt: Знайдіть у своєму проєкті найважливішу бізнес-сутність.
+    checklist:
+      - Виділив хоча б один Value Object замість примітиву (гроші, email, період)
+      - Правила сутності перенесено з сервісів у її методи, публічних сеттерів немає
+      - Побічні дії запускаються з доменних подій після збереження

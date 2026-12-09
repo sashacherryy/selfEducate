@@ -1,0 +1,307 @@
+id: testing-basics
+title: Основи тестування
+level: junior
+area: fundamentals
+summary: Піраміда тестів, AAA, моки й фейки, детермінованість і тести, які справді ловлять баги.
+prerequisites: [ts-basics]
+tags: [testing]
+estimatedHours: 3
+cheatsheet:
+  - "Піраміда: багато юніт, менше інтеграційних, кілька E2E."
+  - "Arrange → Act → Assert."
+  - "Тестуйте поведінку (вхід/вихід), а не приватні деталі."
+  - "Мокайте зовнішнє й недетерміноване: мережу, час, email."
+  - "Час і id передавайте параметром, щоб тести були стабільні."
+  - "Тест має падати на баг: перевірте це, зламавши код."
+cards:
+  - q: Що таке піраміда тестів?
+    a: Багато швидких юніт-тестів, менше інтеграційних і найменше E2E.
+  - q: Чим fake відрізняється від mock?
+    a: Fake — робоча спрощена реалізація (наприклад, репозиторій у памʼяті); mock записує виклики для перевірки взаємодії.
+  - q: Що означає AAA?
+    a: Arrange (підготувати), Act (виконати), Assert (перевірити).
+  - q: Чому тест із Date.now() може бути нестабільним?
+    a: Результат залежить від реального часу; краще передати годинник як залежність.
+  - q: Що таке мутаційне тестування?
+    a: Навмисне внесення дрібних багів у код, щоб перевірити, чи тести їх ловлять.
+  - q: Цикл TDD?
+    a: Червоний (падаючий тест) → зелений (мінімальний код) → рефакторинг.
+tasks:
+  - id: test-pyramid
+    order: 1
+    type: quiz
+    title: Піраміда
+    difficulty: 1
+    required: true
+    prompt: Яких тестів у здоровому проєкті має бути найбільше?
+    options: [E2E, Інтеграційних, Юніт, Ручних]
+    answer: [2]
+  - id: test-aaa
+    order: 2
+    type: order
+    title: Структура тесту
+    difficulty: 1
+    prompt: Розставте частини тесту в правильному порядку.
+    items:
+      - "Arrange: створити вхідні дані й залежності"
+      - "Act: викликати код, що тестується"
+      - "Assert: перевірити результат"
+  - id: test-clock
+    variants: [{"isExpired":"hasExpired"},{"isExpired":"isOutdated"}]
+    order: 3
+    type: code
+    language: ts
+    title: Зробити код детермінованим
+    difficulty: 2
+    required: true
+    prompt: |
+      Функція перевіряє, чи прострочено токен, і залежить від реального часу — її важко тестувати.
+      Додайте другий параметр `now: () => number = Date.now` і використовуйте його замість `Date.now()`.
+      Токен прострочений, якщо `expiresAt <= now()`.
+    starter: |
+      export function isExpired(token: { expiresAt: number }): boolean {
+        return token.expiresAt < Date.now();
+      }
+    solution: |
+      export function isExpired(token: { expiresAt: number }, now: () => number = Date.now): boolean {
+        return token.expiresAt <= now();
+      }
+    tests: |
+      import { isExpired } from './solution';
+
+      test('ще не прострочений', () => expect(isExpired({ expiresAt: 2000 }, () => 1000)).toBe(false));
+      test('рівно в момент закінчення — прострочений', () => expect(isExpired({ expiresAt: 1000 }, () => 1000)).toBe(true));
+      test('без годинника працює з реальним часом', () => expect(isExpired({ expiresAt: 0 })).toBe(true));
+  - id: test-fake-repo
+    variants: [{"InMemoryUserRepo":"FakeUserRepo"},{"InMemoryUserRepo":"MemoryUserRepo"}]
+    order: 4
+    type: code
+    language: ts
+    title: Fake-репозиторій
+    difficulty: 2
+    prompt: |
+      Сервіс реєстрації залежить від інтерфейсу `UserRepo`. Напишіть клас `InMemoryUserRepo implements UserRepo` (зберігає користувачів у масиві) —
+      такий fake дозволяє тестувати сервіс без бази. `findByEmail` повертає користувача або `null`, `save` додає копію і повертає її.
+    starter: |
+      export interface User { id: number; email: string }
+      export interface UserRepo {
+        findByEmail(email: string): Promise<User | null>;
+        save(user: User): Promise<User>;
+      }
+
+      export class InMemoryUserRepo implements UserRepo {
+        async findByEmail(email: string): Promise<User | null> {
+          throw new Error('not implemented');
+        }
+        async save(user: User): Promise<User> {
+          throw new Error('not implemented');
+        }
+      }
+    solution: |
+      export interface User { id: number; email: string }
+      export interface UserRepo {
+        findByEmail(email: string): Promise<User | null>;
+        save(user: User): Promise<User>;
+      }
+
+      export class InMemoryUserRepo implements UserRepo {
+        private users: User[] = [];
+        async findByEmail(email: string): Promise<User | null> {
+          return this.users.find((u) => u.email === email) ?? null;
+        }
+        async save(user: User): Promise<User> {
+          const copy = { ...user };
+          this.users.push(copy);
+          return copy;
+        }
+      }
+    tests: |
+      import { InMemoryUserRepo } from './solution';
+
+      test('зберігає і знаходить за email', async () => {
+        const repo = new InMemoryUserRepo();
+        await repo.save({ id: 1, email: 'a@x.io' });
+        expect(await repo.findByEmail('a@x.io')).toEqual({ id: 1, email: 'a@x.io' });
+      });
+      test('невідомий email → null', async () => {
+        expect(await new InMemoryUserRepo().findByEmail('none@x.io')).toBeNull();
+      });
+      test('екземпляри незалежні', async () => {
+        const a = new InMemoryUserRepo();
+        await a.save({ id: 1, email: 'a@x.io' });
+        expect(await new InMemoryUserRepo().findByEmail('a@x.io')).toBeNull();
+      });
+  - id: test-what-to-mock
+    order: 5
+    type: quiz
+    title: Що мокати
+    difficulty: 3
+    prompt: Тестуємо сервіс оформлення замовлення. Що доречно замінити дублерами? (кілька відповідей)
+    options: ["Платіжний шлюз (HTTP)", "Функцію розрахунку суми замовлення", "Відправку email", "Поточний час"]
+    answer: [0, 2, 3]
+    explanation: Розрахунок суми — ваша бізнес-логіка, її треба перевіряти по-справжньому.
+  - id: test-kill-mutants
+    variants: [{"checkDiscount":"verifyDiscount"},{"checkDiscount":"testDiscount"}]
+    order: 6
+    type: code
+    language: ts
+    title: Тести, що ловлять баги
+    difficulty: 3
+    required: true
+    prompt: |
+      Тепер ви пишете **тести**. Функція `discount(total)` повертає знижку: 0 до 1000 (не включно), 10% від 1000, 20% від 5000.
+      Напишіть `export function checkDiscount(discount: (total: number) => number)`, яка викликає `expect(...)` і падає на неправильній реалізації.
+      Ми запустимо її на правильній версії (має пройти) і на кількох «мутантах» з типовими багами на межах (мають впасти).
+    starter: |
+      export function checkDiscount(discount: (total: number) => number) {
+        expect(discount(100)).toBe(0);
+      }
+    solution: |
+      export function checkDiscount(discount: (total: number) => number) {
+        expect(discount(999)).toBe(0);
+        expect(discount(1000)).toBe(100);
+        expect(discount(4999)).toBeCloseTo(499.9);
+        expect(discount(5000)).toBe(1000);
+        expect(discount(0)).toBe(0);
+      }
+    tests: |
+      import { checkDiscount } from './solution';
+
+      const correct = (t: number) => (t >= 5000 ? t * 0.2 : t >= 1000 ? t * 0.1 : 0);
+      const mutants: Record<string, (t: number) => number> = {
+        'межа 1000 не включно': (t) => (t >= 5000 ? t * 0.2 : t > 1000 ? t * 0.1 : 0),
+        'межа 5000 не включно': (t) => (t > 5000 ? t * 0.2 : t >= 1000 ? t * 0.1 : 0),
+        'неправильний відсоток': (t) => (t >= 5000 ? t * 0.25 : t >= 1000 ? t * 0.1 : 0),
+        'знижка завжди 10%': (t) => (t >= 1000 ? t * 0.1 : 0),
+      };
+
+      test('правильна реалізація проходить ваші перевірки', () => {
+        expect(() => checkDiscount(correct)).not.toThrow();
+      });
+      for (const [name, impl] of Object.entries(mutants)) {
+        test(`ловить баг: ${name}`, () => {
+          expect(() => checkDiscount(impl)).toThrow();
+        });
+      }
+  - id: test-spy
+    variants: [{"checkReminder":"verifyReminder"},{"checkReminder":"testReminder"}]
+    order: 7
+    type: code
+    language: ts
+    title: Перевірити взаємодію через spy
+    difficulty: 3
+    prompt: |
+      Напишіть `export async function checkReminder(remind: (invoices: Invoice[], send: (email: string, text: string) => Promise<void>) => Promise<void>)`.
+      Правильна `remind` надсилає листи лише за неоплачені рахунки (`paid: false`) на `email` рахунку, і текст містить номер рахунку.
+      Створіть `send = vi.fn(async () => {})`, викличте `remind` з тестовими даними й перевірте виклики (`toHaveBeenCalledTimes`, `toHaveBeenCalledWith` з `expect.stringContaining`).
+    starter: |
+      type Invoice = { id: string; email: string; paid: boolean };
+
+      export async function checkReminder(remind: (invoices: Invoice[], send: (email: string, text: string) => Promise<void>) => Promise<void>) {
+        // ваші перевірки
+      }
+    solution: |
+      type Invoice = { id: string; email: string; paid: boolean };
+
+      export async function checkReminder(remind: (invoices: Invoice[], send: (email: string, text: string) => Promise<void>) => Promise<void>) {
+        const send = vi.fn(async (_email: string, _text: string) => {});
+        await remind(
+          [
+            { id: 'INV-1', email: 'a@x.io', paid: false },
+            { id: 'INV-2', email: 'b@x.io', paid: true },
+            { id: 'INV-3', email: 'c@x.io', paid: false },
+          ],
+          send,
+        );
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenCalledWith('a@x.io', expect.stringContaining('INV-1'));
+        expect(send).toHaveBeenCalledWith('c@x.io', expect.stringContaining('INV-3'));
+      }
+    tests: |
+      import { checkReminder } from './solution';
+
+      type Invoice = { id: string; email: string; paid: boolean };
+      type Send = (email: string, text: string) => Promise<void>;
+      const correct = async (invoices: Invoice[], send: Send) => {
+        for (const i of invoices.filter((x) => !x.paid)) await send(i.email, `Нагадування про рахунок ${i.id}`);
+      };
+      const mutants: Record<string, (i: Invoice[], s: Send) => Promise<void>> = {
+        'надсилає всім, навіть оплаченим': async (inv, send) => { for (const i of inv) await send(i.email, `Рахунок ${i.id}`); },
+        'не вказує номер рахунку': async (inv, send) => { for (const i of inv.filter((x) => !x.paid)) await send(i.email, 'Нагадування'); },
+        'надсилає не тому адресату': async (inv, send) => { for (const i of inv.filter((x) => !x.paid)) await send('admin@x.io', `Рахунок ${i.id}`); },
+        'нічого не надсилає': async () => {},
+      };
+
+      test('правильна реалізація проходить', async () => {
+        await expect(checkReminder(correct)).resolves.toBeUndefined();
+      });
+      for (const [name, impl] of Object.entries(mutants)) {
+        test(`ловить баг: ${name}`, async () => {
+          await expect(checkReminder(impl)).rejects.toThrow();
+        });
+      }
+  - id: test-tdd-order
+    order: 8
+    type: order
+    title: Цикл TDD
+    difficulty: 4
+    prompt: Розставте кроки одного циклу TDD.
+    items:
+      - Написати тест на нову поведінку
+      - Переконатися, що тест падає
+      - Написати мінімальний код, щоб тест пройшов
+      - Переконатися, що всі тести зелені
+      - Відрефакторити код, не змінюючи поведінку
+  - id: test-table
+    order: 9
+    type: code
+    language: ts
+    title: Таблиця випадків для slugify
+    difficulty: 4
+    prompt: |
+      Напишіть масив `export const cases: [input: string, expected: string][]` для функції `slugify`:
+      рядок → нижній регістр, пробіли й підкреслення → `-`, інші символи, крім латиниці й цифр, видаляються, кілька дефісів поспіль → один, без дефісів на краях.
+      Мінімум 4 випадки. Ми перевіримо, що правильна реалізація проходить усі ваші випадки, а кожна з поламаних — падає хоча б на одному.
+    starter: |
+      export const cases: [string, string][] = [
+        ['Hello', 'hello'],
+      ];
+    solution: |
+      export const cases: [string, string][] = [
+        ['Hello World', 'hello-world'],
+        ['  Next.js & React  ', 'nextjs-react'],
+        ['snake_case_name', 'snake-case-name'],
+        ['a  --  b', 'a-b'],
+        ['--edge--', 'edge'],
+      ];
+    tests: |
+      import { cases } from './solution';
+
+      const correct = (s: string) =>
+        s.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
+      const mutants: Record<string, (s: string) => string> = {
+        'не прибирає дефіси на краях': (s) => s.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/-+/g, '-'),
+        'не зливає дефіси': (s) => s.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, ''),
+        'не обробляє підкреслення': (s) => s.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, ''),
+        'не змінює регістр': (s) => s.replace(/[\s_]+/g, '-').replace(/[^a-zA-Z0-9-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, ''),
+      };
+
+      test('щонайменше 4 випадки', () => expect(cases.length).toBeGreaterThanOrEqual(4));
+      test('правильна реалізація проходить усі випадки', () => {
+        for (const [input, expected] of cases) expect(correct(input)).toBe(expected);
+      });
+      for (const [name, impl] of Object.entries(mutants)) {
+        test(`випадки ловлять баг: ${name}`, () => {
+          expect(cases.some(([input, expected]) => impl(input) !== expected)).toBe(true);
+        });
+      }
+  - id: test-in-project
+    order: 10
+    type: open
+    title: Тести у своєму проєкті
+    difficulty: 4
+    prompt: Застосуйте підхід до реального коду.
+    checklist:
+      - Знайшов бізнес-правило без тестів і покрив його юніт-тестами на межових значеннях
+      - Перевірив, що тест падає, якщо навмисно зламати код
+      - Прибрав залежність від реального часу або випадковості хоча б в одному тесті

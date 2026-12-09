@@ -1,0 +1,596 @@
+id: nest-testing
+title: "NestJS: тестування"
+level: middle
+area: backend
+summary: Unit-тести сервісів з моками, e2e через supertest, overrideProvider і overrideGuard, тести guard-ів окремо.
+prerequisites: [nest-pipeline, testing-basics]
+tags: [nestjs, testing]
+estimatedHours: 3
+cheatsheet:
+  - "`Test.createTestingModule({ providers | imports }).compile()`."
+  - "`moduleRef.get(Service)` — отримати екземпляр з контейнера."
+  - "`.overrideProvider(T).useValue(fake)` — підмінити залежність."
+  - "`.overrideGuard(G).useValue({ canActivate })` — обійти або імітувати автентифікацію."
+  - "`createNestApplication()` + `init()` + `request(app.getHttpServer())`."
+  - "Unit: мок усього, крім класу під тестом. E2E: мок лише меж системи."
+cards:
+  - q: Що мокати в unit-тесті сервісу?
+    a: Усі його залежності (репозиторії, клієнти, інші сервіси); сам сервіс справжній.
+  - q: Як підмінити провайдер у тестовому модулі Nest?
+    a: Test.createTestingModule(...).overrideProvider(Token).useValue(fake).compile().
+  - q: Як в e2e-тесті обійти JWT-guard?
+    a: "overrideGuard(JwtAuthGuard).useValue({ canActivate: () => true }), за потреби заповнивши req.user."
+  - q: Що мокати в e2e-тесті?
+    a: "Лише межі системи: платіжки, пошту, сторонні API, час. Логіку застосунку залишити справжньою."
+  - q: Як перевірити, що тест справді щось ловить?
+    a: Навмисно зламати код (мутація) і переконатися, що тест падає.
+  - q: Як протестувати guard без HTTP?
+    a: Створити guard напряму й передати фейковий ExecutionContext зі switchToHttp().getRequest(), getHandler(), getClass().
+tasks:
+  - id: nt-what-to-mock
+    order: 1
+    type: quiz
+    title: Що мокати
+    difficulty: 1
+    required: true
+    prompt: "Ви пишете unit-тест для `OrdersService`, який залежить від `OrdersRepository` і `MailService`. Що має бути справжнім?"
+    options: ["Усі три класи", "Лише OrdersService", "OrdersService і OrdersRepository", "Нічого, усе мокаємо"]
+    answer: [1]
+  - id: nt-module-order
+    order: 2
+    type: order
+    title: Налаштування тестового модуля
+    difficulty: 2
+    prompt: Розставте кроки e2e-тесту в Nest.
+    items:
+      - "Test.createTestingModule({ imports: [AppModule] })"
+      - ".overrideProvider(PaymentsGateway).useValue(fake)"
+      - .compile()
+      - "createNestApplication() і await app.init()"
+      - "request(app.getHttpServer()).post('/orders')"
+      - Перевірити статус, тіло і виклики фейку
+  - id: nt-build-service
+    variants: [{"buildService":"makeService"},{"buildService":"setupService","USERS_REPO":"USER_REPOSITORY"}]
+    order: 3
+    type: code
+    language: ts
+    title: Сервіс з моком через DI
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть `buildService(repo)`: зберіть тестовий модуль з `UsersService` і репозиторієм, підміненим на `repo` (токен `USERS_REPO`),
+      і поверніть екземпляр `UsersService` з контейнера. Не створюйте сервіс через `new`.
+    starter: |
+      import { Inject, Injectable } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+
+      export const USERS_REPO = Symbol('USERS_REPO');
+      export interface UsersRepo {
+        findByEmail(email: string): Promise<{ id: number; email: string } | null>;
+      }
+
+      @Injectable()
+      export class UsersService {
+        constructor(@Inject(USERS_REPO) private readonly repo: UsersRepo) {}
+        async exists(email: string) {
+          return (await this.repo.findByEmail(email.toLowerCase())) !== null;
+        }
+      }
+
+      export async function buildService(repo: UsersRepo): Promise<UsersService> {
+        return null as any;
+      }
+    solution: |
+      import { Inject, Injectable } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+
+      export const USERS_REPO = Symbol('USERS_REPO');
+      export interface UsersRepo {
+        findByEmail(email: string): Promise<{ id: number; email: string } | null>;
+      }
+
+      @Injectable()
+      export class UsersService {
+        constructor(@Inject(USERS_REPO) private readonly repo: UsersRepo) {}
+        async exists(email: string) {
+          return (await this.repo.findByEmail(email.toLowerCase())) !== null;
+        }
+      }
+
+      export async function buildService(repo: UsersRepo): Promise<UsersService> {
+        const moduleRef = await Test.createTestingModule({
+          providers: [UsersService, { provide: USERS_REPO, useValue: repo }],
+        }).compile();
+        return moduleRef.get(UsersService);
+      }
+    tests: |
+      import { buildService, UsersService } from './solution';
+
+      test('сервіс з контейнера використовує мок', async () => {
+        const repo = { findByEmail: vi.fn(async (e: string) => (e === 'ann@x.io' ? { id: 1, email: e } : null)) };
+        const service = await buildService(repo);
+        expect(service).toBeInstanceOf(UsersService);
+        await expect(service.exists('ANN@x.io')).resolves.toBe(true);
+        await expect(service.exists('bob@x.io')).resolves.toBe(false);
+        expect(repo.findByEmail).toHaveBeenCalledWith('ann@x.io');
+      });
+      test('не через new', async () => {
+        const source = (await import('./solution')).buildService.toString();
+        expect(source).not.toContain('new UsersService');
+      });
+  - id: nt-check-register
+    variants: [{"checkRegister":"verifyRegister"},{"checkRegister":"testRegister"}]
+    order: 4
+    type: code
+    language: ts
+    title: Тести, що ловлять баги сервісу
+    difficulty: 3
+    required: true
+    prompt: |
+      Тепер ви пишете **тести**. `register(email)` у правильній реалізації:
+      1) нормалізує email (`trim` + нижній регістр); 2) якщо `repo.findByEmail` повертає користувача — кидає `ConflictException` і **нічого не зберігає**;
+      3) інакше викликає `repo.save({ email })` і повертає результат `save`.
+      Напишіть `checkRegister(make)`: `make(repo)` повертає сервіс. Створіть моки через `vi.fn`, перевірте всі три правила.
+      Ми запустимо перевірки на правильній реалізації та на «мутантах».
+    starter: |
+      import { ConflictException } from '@nestjs/common';
+
+      type Repo = { findByEmail: (email: string) => Promise<unknown>; save: (u: { email: string }) => Promise<unknown> };
+      type Service = { register(email: string): Promise<unknown> };
+
+      export async function checkRegister(make: (repo: Repo) => Service) {
+        const repo = { findByEmail: vi.fn(async () => null), save: vi.fn(async (u: { email: string }) => ({ id: 1, ...u })) };
+        await make(repo).register('ann@x.io');
+      }
+    solution: |
+      import { ConflictException } from '@nestjs/common';
+
+      type Repo = { findByEmail: (email: string) => Promise<unknown>; save: (u: { email: string }) => Promise<unknown> };
+      type Service = { register(email: string): Promise<unknown> };
+
+      export async function checkRegister(make: (repo: Repo) => Service) {
+        const repo = { findByEmail: vi.fn(async () => null), save: vi.fn(async (u: { email: string }) => ({ id: 1, ...u })) };
+        const result = await make(repo).register('  Ann@X.io ');
+        expect(repo.findByEmail).toHaveBeenCalledWith('ann@x.io');
+        expect(repo.save).toHaveBeenCalledWith({ email: 'ann@x.io' });
+        expect(result).toEqual({ id: 1, email: 'ann@x.io' });
+
+        const taken = { findByEmail: vi.fn(async () => ({ id: 2 })), save: vi.fn(async (u: { email: string }) => u) };
+        await expect(make(taken).register('bob@x.io')).rejects.toThrow(ConflictException);
+        expect(taken.save).not.toHaveBeenCalled();
+      }
+    tests: |
+      import { ConflictException } from '@nestjs/common';
+      import { checkRegister } from './solution';
+
+      type Repo = { findByEmail: (email: string) => Promise<unknown>; save: (u: { email: string }) => Promise<unknown> };
+      const correct = (repo: Repo) => ({
+        async register(email: string) {
+          const e = email.trim().toLowerCase();
+          if (await repo.findByEmail(e)) throw new ConflictException('Email taken');
+          return repo.save({ email: e });
+        },
+      });
+      const mutants: Record<string, (repo: Repo) => { register(e: string): Promise<unknown> }> = {
+        'не нормалізує email': (repo) => ({
+          async register(email: string) {
+            if (await repo.findByEmail(email)) throw new ConflictException('Email taken');
+            return repo.save({ email });
+          },
+        }),
+        'не перевіряє дублікати': (repo) => ({
+          async register(email: string) {
+            const e = email.trim().toLowerCase();
+            return repo.save({ email: e });
+          },
+        }),
+        'зберігає до перевірки': (repo) => ({
+          async register(email: string) {
+            const e = email.trim().toLowerCase();
+            const saved = await repo.save({ email: e });
+            if (await repo.findByEmail(e)) throw new ConflictException('Email taken');
+            return saved;
+          },
+        }),
+        'повертає не результат save': (repo) => ({
+          async register(email: string) {
+            const e = email.trim().toLowerCase();
+            if (await repo.findByEmail(e)) throw new ConflictException('Email taken');
+            await repo.save({ email: e });
+            return { email: e };
+          },
+        }),
+        'кидає не той виняток': (repo) => ({
+          async register(email: string) {
+            const e = email.trim().toLowerCase();
+            if (await repo.findByEmail(e)) throw new Error('Email taken');
+            return repo.save({ email: e });
+          },
+        }),
+      };
+
+      test('правильна реалізація проходить ваші перевірки', async () => {
+        await expect(checkRegister(correct)).resolves.toBeUndefined();
+      });
+      for (const [name, impl] of Object.entries(mutants)) {
+        test(`ловить баг: ${name}`, async () => {
+          await expect(checkRegister(impl)).rejects.toThrow();
+        });
+      }
+  - id: nt-e2e-mock-quiz
+    order: 5
+    type: quiz
+    title: Що мокати в e2e
+    difficulty: 3
+    prompt: "E2E-тест оформлення замовлення. Що варто підмінити? (кілька відповідей)"
+    options:
+      - Платіжний шлюз (Stripe, LiqPay)
+      - OrdersService
+      - Сервіс відправлення листів
+      - ValidationPipe
+    answer: [0, 2]
+    explanation: Мокаються межі системи. Якщо підмінити OrdersService чи валідацію, e2e перестає перевіряти вашу логіку.
+  - id: nt-override-provider
+    variants: [{"createTestApp":"bootTestApp","PaymentsGateway":"PaymentProvider"},{"createTestApp":"makeTestApp"}]
+    order: 6
+    type: code
+    language: ts
+    title: E2E з фейковим шлюзом
+    difficulty: 3
+    required: true
+    prompt: |
+      Справжній `PaymentsGateway` у пісочниці кидає «network disabled». Напишіть `createTestApp(gateway)`, що збирає `AppModule`,
+      підміняє `PaymentsGateway` на переданий фейк, ініціалізує застосунок і повертає його.
+    starter: |
+      import { Controller, Injectable, Module, Param, ParseIntPipe, Post } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+
+      @Injectable()
+      export class PaymentsGateway {
+        async charge(orderId: number, amount: number): Promise<{ status: string }> {
+          throw new Error('network disabled');
+        }
+      }
+
+      @Controller('orders')
+      export class OrdersController {
+        constructor(private readonly payments: PaymentsGateway) {}
+        @Post(':id/pay')
+        async pay(@Param('id', ParseIntPipe) id: number) {
+          const { status } = await this.payments.charge(id, 250);
+          return { id, status };
+        }
+      }
+
+      @Module({ controllers: [OrdersController], providers: [PaymentsGateway] })
+      export class AppModule {}
+
+      export async function createTestApp(gateway: { charge: PaymentsGateway['charge'] }) {
+        const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+        const app = moduleRef.createNestApplication();
+        await app.init();
+        return app;
+      }
+    solution: |
+      import { Controller, Injectable, Module, Param, ParseIntPipe, Post } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+
+      @Injectable()
+      export class PaymentsGateway {
+        async charge(orderId: number, amount: number): Promise<{ status: string }> {
+          throw new Error('network disabled');
+        }
+      }
+
+      @Controller('orders')
+      export class OrdersController {
+        constructor(private readonly payments: PaymentsGateway) {}
+        @Post(':id/pay')
+        async pay(@Param('id', ParseIntPipe) id: number) {
+          const { status } = await this.payments.charge(id, 250);
+          return { id, status };
+        }
+      }
+
+      @Module({ controllers: [OrdersController], providers: [PaymentsGateway] })
+      export class AppModule {}
+
+      export async function createTestApp(gateway: { charge: PaymentsGateway['charge'] }) {
+        const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+          .overrideProvider(PaymentsGateway)
+          .useValue(gateway)
+          .compile();
+        const app = moduleRef.createNestApplication();
+        await app.init();
+        return app;
+      }
+    tests: |
+      import request from 'supertest';
+      import { createTestApp } from './solution';
+
+      test('оплата йде через фейк', async () => {
+        const gateway = { charge: vi.fn(async () => ({ status: 'paid' })) };
+        const app = await createTestApp(gateway);
+        await request(app.getHttpServer()).post('/orders/5/pay').expect(201, { id: 5, status: 'paid' });
+        expect(gateway.charge).toHaveBeenCalledWith(5, 250);
+      });
+      test('відмова шлюзу передається далі', async () => {
+        const app = await createTestApp({ charge: vi.fn(async () => ({ status: 'declined' })) });
+        const res = await request(app.getHttpServer()).post('/orders/6/pay').expect(201);
+        expect(res.body.status).toBe('declined');
+      });
+  - id: nt-override-guard
+    variants: [{"createAppAs":"appForUser"},{"createAppAs":"loginAs","ProfileController":"MeController"}]
+    order: 7
+    type: code
+    language: ts
+    title: Імітувати користувача
+    difficulty: 4
+    prompt: |
+      `JwtAuthGuard` у пісочниці завжди відмовляє (немає ключів). Напишіть `createAppAs(user)`: підмініть guard через `overrideGuard`,
+      щоб він клав `user` у `req.user` і пропускав запит, або повертав `false`, якщо `user === null`.
+    starter: |
+      import { CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Req, UseGuards } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+
+      @Injectable()
+      export class JwtAuthGuard implements CanActivate {
+        canActivate(): boolean {
+          return false;
+        }
+      }
+
+      @Controller('profile')
+      @UseGuards(JwtAuthGuard)
+      export class ProfileController {
+        @Get()
+        me(@Req() req: any) {
+          return { id: req.user.id, role: req.user.role };
+        }
+      }
+
+      @Module({ controllers: [ProfileController] })
+      export class AppModule {}
+
+      export async function createAppAs(user: { id: number; role: string } | null) {
+        const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+        const app = moduleRef.createNestApplication();
+        await app.init();
+        return app;
+      }
+    solution: |
+      import { CanActivate, Controller, ExecutionContext, Get, Injectable, Module, Req, UseGuards } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+
+      @Injectable()
+      export class JwtAuthGuard implements CanActivate {
+        canActivate(): boolean {
+          return false;
+        }
+      }
+
+      @Controller('profile')
+      @UseGuards(JwtAuthGuard)
+      export class ProfileController {
+        @Get()
+        me(@Req() req: any) {
+          return { id: req.user.id, role: req.user.role };
+        }
+      }
+
+      @Module({ controllers: [ProfileController] })
+      export class AppModule {}
+
+      export async function createAppAs(user: { id: number; role: string } | null) {
+        const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+          .overrideGuard(JwtAuthGuard)
+          .useValue({
+            canActivate: (ctx: ExecutionContext) => {
+              if (!user) return false;
+              ctx.switchToHttp().getRequest().user = user;
+              return true;
+            },
+          })
+          .compile();
+        const app = moduleRef.createNestApplication();
+        await app.init();
+        return app;
+      }
+    tests: |
+      import request from 'supertest';
+      import { createAppAs } from './solution';
+
+      test('запит від імені користувача', async () => {
+        const app = await createAppAs({ id: 7, role: 'admin' });
+        await request(app.getHttpServer()).get('/profile').expect(200, { id: 7, role: 'admin' });
+      });
+      test('без користувача — 403', async () => {
+        const app = await createAppAs(null);
+        await request(app.getHttpServer()).get('/profile').expect(403);
+      });
+  - id: nt-mock-context
+    variants: [{"mockContext":"fakeContext"},{"mockContext":"contextFor"}]
+    order: 8
+    type: code
+    language: ts
+    title: Guard без HTTP
+    difficulty: 4
+    prompt: |
+      Напишіть хелпер `mockContext({ req, handler, cls })`, що повертає обʼєкт, сумісний з `ExecutionContext`:
+      `switchToHttp().getRequest()` → `req`, `getHandler()` → `handler`, `getClass()` → `cls`.
+      Ним тести перевірять готовий `RolesGuard` напряму, без застосунку.
+    starter: |
+      import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
+      import { Reflector } from '@nestjs/core';
+
+      export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
+
+      @Injectable()
+      export class RolesGuard implements CanActivate {
+        constructor(private readonly reflector: Reflector) {}
+        canActivate(ctx: ExecutionContext) {
+          const roles = this.reflector.getAllAndOverride<string[]>('roles', [ctx.getHandler(), ctx.getClass()]);
+          return !roles || roles.includes(ctx.switchToHttp().getRequest().user?.role);
+        }
+      }
+
+      export function mockContext(opts: { req: any; handler: Function; cls: Function }): ExecutionContext {
+        return {} as ExecutionContext;
+      }
+    solution: |
+      import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
+      import { Reflector } from '@nestjs/core';
+
+      export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
+
+      @Injectable()
+      export class RolesGuard implements CanActivate {
+        constructor(private readonly reflector: Reflector) {}
+        canActivate(ctx: ExecutionContext) {
+          const roles = this.reflector.getAllAndOverride<string[]>('roles', [ctx.getHandler(), ctx.getClass()]);
+          return !roles || roles.includes(ctx.switchToHttp().getRequest().user?.role);
+        }
+      }
+
+      export function mockContext(opts: { req: any; handler: Function; cls: Function }): ExecutionContext {
+        return {
+          getHandler: () => opts.handler,
+          getClass: () => opts.cls,
+          getType: () => 'http',
+          getArgs: () => [opts.req],
+          getArgByIndex: (i: number) => [opts.req][i],
+          switchToHttp: () => ({ getRequest: () => opts.req, getResponse: () => ({}), getNext: () => undefined }),
+        } as unknown as ExecutionContext;
+      }
+    tests: |
+      import { Reflector } from '@nestjs/core';
+      import { mockContext, Roles, RolesGuard } from './solution';
+
+      @Roles('admin')
+      class AdminController {
+        list() {}
+        @Roles('admin', 'manager')
+        summary() {}
+      }
+      class OpenController {
+        list() {}
+      }
+
+      const guard = new RolesGuard(new Reflector());
+      const ctx = (role: string, cls: Function, handler: Function) => mockContext({ req: { user: { role } }, handler, cls });
+
+      test('роль класу', () => {
+        expect(guard.canActivate(ctx('admin', AdminController, AdminController.prototype.list))).toBe(true);
+        expect(guard.canActivate(ctx('manager', AdminController, AdminController.prototype.list))).toBe(false);
+      });
+      test('роль методу перекриває клас', () => {
+        expect(guard.canActivate(ctx('manager', AdminController, AdminController.prototype.summary))).toBe(true);
+      });
+      test('без ролей — відкрито', () => {
+        expect(guard.canActivate(ctx('guest', OpenController, OpenController.prototype.list))).toBe(true);
+      });
+  - id: nt-check-api
+    variants: [{"checkTasksApi":"verifyTasksApi"},{"checkTasksApi":"testTasksApi"}]
+    order: 9
+    type: code
+    language: ts
+    title: E2E-перевірки, що ловлять баги API
+    difficulty: 4
+    prompt: |
+      Напишіть `checkTasksApi(server)` — набір запитів через `request(server)` з перевірками контракту API задач:
+      - `GET /tasks` → 200 і масив;
+      - `POST /tasks` з `{ title: '' }` → 400;
+      - `POST /tasks` з `{ title: 'Тест' }` → **201** і тіло з числовим `id` та тим самим `title`;
+      - `GET /tasks/<id створеної>` → 200 з тим самим title; `GET /tasks/999` → 404.
+      Ми запустимо перевірки на правильному API і на кількох зламаних.
+    starter: |
+      import request from 'supertest';
+
+      export async function checkTasksApi(server: any) {
+        await request(server).get('/tasks').expect(200);
+      }
+    solution: |
+      import request from 'supertest';
+
+      export async function checkTasksApi(server: any) {
+        const list = await request(server).get('/tasks').expect(200);
+        expect(Array.isArray(list.body)).toBe(true);
+
+        await request(server).post('/tasks').send({ title: '' }).expect(400);
+
+        const created = await request(server).post('/tasks').send({ title: 'Тест' }).expect(201);
+        expect(created.body).toEqual({ id: expect.any(Number), title: 'Тест' });
+
+        const one = await request(server).get(`/tasks/${created.body.id}`).expect(200);
+        expect(one.body.title).toBe('Тест');
+
+        await request(server).get('/tasks/999').expect(404);
+      }
+    tests: |
+      import { BadRequestException, Body, Controller, Get, HttpCode, Module, NotFoundException, Param, ParseIntPipe, Post } from '@nestjs/common';
+      import { Test } from '@nestjs/testing';
+      import { checkTasksApi } from './solution';
+
+      type Bugs = { status200?: boolean; noValidation?: boolean; noNotFound?: boolean; dropTitle?: boolean };
+
+      function makeModule(bugs: Bugs) {
+        @Controller('tasks')
+        class TasksController {
+          private tasks: { id: number; title: string }[] = [];
+          @Get()
+          list() {
+            return this.tasks;
+          }
+          @Get(':id')
+          one(@Param('id', ParseIntPipe) id: number) {
+            const t = this.tasks.find((x) => x.id === id);
+            if (!t) {
+              if (bugs.noNotFound) return {};
+              throw new NotFoundException();
+            }
+            return t;
+          }
+          @Post()
+          @HttpCode(bugs.status200 ? 200 : 201)
+          create(@Body() body: { title?: string }) {
+            if (!bugs.noValidation && !body?.title) throw new BadRequestException('title is required');
+            const t = { id: this.tasks.length + 1, title: bugs.dropTitle ? '' : String(body?.title ?? '') };
+            this.tasks.push(t);
+            return t;
+          }
+        }
+        @Module({ controllers: [TasksController] })
+        class M {}
+        return M;
+      }
+
+      async function serverFor(bugs: Bugs) {
+        const app = (await Test.createTestingModule({ imports: [makeModule(bugs)] }).compile()).createNestApplication();
+        await app.init();
+        return app.getHttpServer();
+      }
+
+      test('правильний API проходить ваші перевірки', async () => {
+        await expect(checkTasksApi(await serverFor({}))).resolves.toBeUndefined();
+      });
+      const broken: Record<string, Bugs> = {
+        'POST повертає 200 замість 201': { status200: true },
+        'немає валідації': { noValidation: true },
+        'немає 404': { noNotFound: true },
+        'губить title': { dropTitle: true },
+      };
+      for (const [name, bugs] of Object.entries(broken)) {
+        test(`ловить баг: ${name}`, async () => {
+          await expect(checkTasksApi(await serverFor(bugs))).rejects.toThrow();
+        });
+      }
+  - id: nt-in-project
+    order: 10
+    type: open
+    title: Тести у своєму Nest-проєкті
+    difficulty: 4
+    prompt: Оцініть тести свого API.
+    checklist:
+      - Є спільний хелпер створення тестового застосунку з підміною зовнішніх сервісів
+      - Для ключового модуля є e2e на 201/400/401/403/404
+      - Хоча б один тест перевірено мутацією — зламаний код справді валить тест

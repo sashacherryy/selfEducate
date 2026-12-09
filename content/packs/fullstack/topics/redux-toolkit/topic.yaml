@@ -1,0 +1,411 @@
+id: redux-toolkit
+title: Redux Toolkit
+level: junior
+area: frontend
+summary: Store, слайси, Immer, селектори з мемоізацією, createAsyncThunk і підключення до React.
+prerequisites: [react-hooks]
+tags: [redux]
+estimatedHours: 3
+cheatsheet:
+  - "Стан змінюється лише через dispatch(action); новий стан рахує reducer."
+  - "`createSlice` генерує actions і reducer; Immer дозволяє «мутувати» всередині."
+  - "Async: `createAsyncThunk` → pending / fulfilled / rejected в `extraReducers`."
+  - "Компоненти читають через селектори; похідні дані — `createSelector`."
+  - "Серверний кеш — RTK Query, а не ручні статуси."
+cards:
+  - q: Що таке reducer у Redux?
+    a: Чиста функція (state, action) => newState без побічних ефектів.
+  - q: Чому в createSlice можна писати state.push(...)?
+    a: Immer перетворює «мутації» чернетки на новий незмінний стан.
+  - q: Які дії генерує createAsyncThunk?
+    a: pending, fulfilled і rejected з префіксом типу thunk.
+  - q: Навіщо createSelector?
+    a: "Мемоізує похідні дані: повертає той самий результат, доки вхідні частини стану не змінились."
+  - q: Що варто зберігати в Redux, а що ні?
+    a: Спільний для багатьох компонентів стан — так; стан одного поля чи серверний кеш — ні (локальний стан / RTK Query).
+tasks:
+  - id: redux-flow
+    order: 1
+    type: order
+    title: Потік даних Redux
+    difficulty: 1
+    required: true
+    prompt: Розставте етапи одного оновлення в Redux.
+    items:
+      - Користувач натискає кнопку
+      - Компонент викликає dispatch(action)
+      - Store передає state і action у reducer
+      - Reducer повертає новий стан
+      - Селектори в компонентах отримують нові дані і UI оновлюється
+  - id: redux-pure
+    order: 2
+    type: quiz
+    title: Чистий reducer
+    difficulty: 1
+    prompt: Що НЕ можна робити в reducer? (кілька відповідей)
+    options: ["Повертати новий обʼєкт стану", "Робити fetch до API", "Викликати Math.random() для id", "Обчислювати нові значення з action.payload"]
+    answer: [1, 2]
+  - id: redux-counter-slice
+    variants: [{"counterReducer":"clicksReducer"},{"counterReducer":"tallyReducer"}]
+    order: 3
+    type: code
+    language: ts
+    title: Перший слайс
+    difficulty: 2
+    required: true
+    prompt: |
+      Створіть `counterSlice` з `name: 'counter'`, станом `{ value: 0 }` і редʼюсерами `incremented`, `decremented` (не нижче 0) та `incrementedBy(amount)`.
+      Експортуйте actions, `counterReducer` і `store = configureStore({ reducer: { counter: counterReducer } })`.
+    starter: |
+      import { configureStore, createSlice } from '@reduxjs/toolkit';
+
+      const counterSlice = createSlice({
+        name: 'counter',
+        initialState: { value: 0 },
+        reducers: {},
+      });
+
+      export const counterReducer = counterSlice.reducer;
+      export const store = configureStore({ reducer: { counter: counterReducer } });
+    solution: |
+      import { configureStore, createSlice, type PayloadAction } from '@reduxjs/toolkit';
+
+      const counterSlice = createSlice({
+        name: 'counter',
+        initialState: { value: 0 },
+        reducers: {
+          incremented(state) {
+            state.value += 1;
+          },
+          decremented(state) {
+            state.value = Math.max(0, state.value - 1);
+          },
+          incrementedBy(state, action: PayloadAction<number>) {
+            state.value += action.payload;
+          },
+        },
+      });
+
+      export const { incremented, decremented, incrementedBy } = counterSlice.actions;
+      export const counterReducer = counterSlice.reducer;
+      export const store = configureStore({ reducer: { counter: counterReducer } });
+    tests: |
+      import { counterReducer, decremented, incremented, incrementedBy, store } from './solution';
+
+      test('типи дій', () => {
+        expect(incremented().type).toBe('counter/incremented');
+        expect(incrementedBy(5)).toEqual({ type: 'counter/incrementedBy', payload: 5 });
+      });
+      test('reducer', () => {
+        let s = counterReducer(undefined, { type: '@@init' });
+        s = counterReducer(s, incrementedBy(3));
+        s = counterReducer(s, decremented());
+        expect(s).toEqual({ value: 2 });
+        expect(counterReducer({ value: 0 }, decremented())).toEqual({ value: 0 });
+      });
+      test('store', () => {
+        store.dispatch(incremented());
+        store.dispatch(incremented());
+        expect(store.getState().counter.value).toBe(2);
+      });
+  - id: redux-cart-slice
+    variants: [{"selectTotal":"selectCartTotal","cartReducer":"basketReducer"},{"selectTotal":"selectSum"}]
+    order: 4
+    type: code
+    language: ts
+    title: Кошик з Immer
+    difficulty: 2
+    prompt: |
+      Слайс `cart` зі станом `{ items: { id, price, qty }[] }`: `added({ id, price })` (новий з qty 1 або qty + 1), `removed(id)`, `qtyChanged({ id, qty })` (qty ≤ 0 — видалити).
+      Селектор `selectTotal(state)` для стану `{ cart }` повертає суму `price * qty`.
+    starter: |
+      import { createSlice } from '@reduxjs/toolkit';
+
+      const cartSlice = createSlice({
+        name: 'cart',
+        initialState: { items: [] as { id: string; price: number; qty: number }[] },
+        reducers: {},
+      });
+
+      export const cartReducer = cartSlice.reducer;
+      export const selectTotal = (state: { cart: { items: { price: number; qty: number }[] } }) => 0;
+    solution: |
+      import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+
+      type Item = { id: string; price: number; qty: number };
+
+      const cartSlice = createSlice({
+        name: 'cart',
+        initialState: { items: [] as Item[] },
+        reducers: {
+          added(state, action: PayloadAction<{ id: string; price: number }>) {
+            const item = state.items.find((i) => i.id === action.payload.id);
+            if (item) item.qty += 1;
+            else state.items.push({ ...action.payload, qty: 1 });
+          },
+          removed(state, action: PayloadAction<string>) {
+            state.items = state.items.filter((i) => i.id !== action.payload);
+          },
+          qtyChanged(state, action: PayloadAction<{ id: string; qty: number }>) {
+            if (action.payload.qty <= 0) {
+              state.items = state.items.filter((i) => i.id !== action.payload.id);
+              return;
+            }
+            const item = state.items.find((i) => i.id === action.payload.id);
+            if (item) item.qty = action.payload.qty;
+          },
+        },
+      });
+
+      export const { added, removed, qtyChanged } = cartSlice.actions;
+      export const cartReducer = cartSlice.reducer;
+      export const selectTotal = (state: { cart: { items: Item[] } }) =>
+        state.cart.items.reduce((sum, i) => sum + i.price * i.qty, 0);
+    tests: |
+      import { added, cartReducer, qtyChanged, removed, selectTotal } from './solution';
+
+      const run = (...actions: any[]) => actions.reduce((s, a) => cartReducer(s, a), cartReducer(undefined, { type: '@@init' }));
+      test('added збільшує кількість', () => {
+        const s = run(added({ id: 'a', price: 10 }), added({ id: 'a', price: 10 }), added({ id: 'b', price: 5 }));
+        expect(s.items).toEqual([{ id: 'a', price: 10, qty: 2 }, { id: 'b', price: 5, qty: 1 }]);
+        expect(selectTotal({ cart: s })).toBe(25);
+      });
+      test('qtyChanged і removed', () => {
+        let s = run(added({ id: 'a', price: 10 }), added({ id: 'b', price: 5 }), qtyChanged({ id: 'a', qty: 4 }));
+        expect(selectTotal({ cart: s })).toBe(45);
+        s = cartReducer(s, qtyChanged({ id: 'b', qty: 0 }));
+        s = cartReducer(s, removed('a'));
+        expect(s.items).toEqual([]);
+      });
+      test('стан незмінний', () => {
+        const before = run(added({ id: 'a', price: 10 }));
+        const after = cartReducer(before, added({ id: 'a', price: 10 }));
+        expect(before.items[0].qty).toBe(1);
+        expect(after).not.toBe(before);
+      });
+  - id: redux-immer-quiz
+    order: 5
+    type: quiz
+    title: Де можна «мутувати»
+    difficulty: 3
+    prompt: "Де код `state.items.push(x)` коректний?"
+    options:
+      - У будь-якому місці застосунку
+      - У редʼюсері всередині createSlice
+      - У компоненті після useSelector
+      - У звичайному редʼюсері без RTK
+    answer: [1]
+  - id: redux-thunk
+    variants: [{"fetchUsers":"loadUsers","usersReducer":"peopleReducer"},{"fetchUsers":"getUsers"}]
+    order: 6
+    type: code
+    language: ts
+    title: createAsyncThunk
+    difficulty: 3
+    required: true
+    prompt: |
+      Напишіть thunk `fetchUsers = createAsyncThunk('users/fetch', (api: { list(): Promise<User[]> }) => api.list())`
+      і слайс `users` зі станом `{ items: [], status: 'idle' | 'loading' | 'succeeded' | 'failed', error: string | null }`.
+      Обробіть pending/fulfilled/rejected в `extraReducers` (`error` — `action.error.message`). Експортуйте `usersReducer` і `makeStore()`.
+    starter: |
+      import { configureStore, createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+
+      type User = { id: number; name: string };
+
+      export const fetchUsers = createAsyncThunk('users/fetch', async (api: { list(): Promise<User[]> }) => api.list());
+
+      const usersSlice = createSlice({
+        name: 'users',
+        initialState: { items: [] as User[], status: 'idle', error: null as string | null },
+        reducers: {},
+      });
+
+      export const usersReducer = usersSlice.reducer;
+      export const makeStore = () => configureStore({ reducer: { users: usersReducer } });
+    solution: |
+      import { configureStore, createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+
+      type User = { id: number; name: string };
+      type Status = 'idle' | 'loading' | 'succeeded' | 'failed';
+
+      export const fetchUsers = createAsyncThunk('users/fetch', async (api: { list(): Promise<User[]> }) => api.list());
+
+      const usersSlice = createSlice({
+        name: 'users',
+        initialState: { items: [] as User[], status: 'idle' as Status, error: null as string | null },
+        reducers: {},
+        extraReducers: (builder) => {
+          builder
+            .addCase(fetchUsers.pending, (state) => {
+              state.status = 'loading';
+              state.error = null;
+            })
+            .addCase(fetchUsers.fulfilled, (state, action) => {
+              state.status = 'succeeded';
+              state.items = action.payload;
+            })
+            .addCase(fetchUsers.rejected, (state, action) => {
+              state.status = 'failed';
+              state.error = action.error.message ?? 'Unknown error';
+            });
+        },
+      });
+
+      export const usersReducer = usersSlice.reducer;
+      export const makeStore = () => configureStore({ reducer: { users: usersReducer } });
+    tests: |
+      import { fetchUsers, makeStore } from './solution';
+
+      test('pending → succeeded', async () => {
+        const store = makeStore();
+        const promise = store.dispatch(fetchUsers({ list: async () => [{ id: 1, name: 'Ann' }] }));
+        expect(store.getState().users.status).toBe('loading');
+        await promise;
+        expect(store.getState().users).toEqual({ items: [{ id: 1, name: 'Ann' }], status: 'succeeded', error: null });
+      });
+      test('rejected зберігає повідомлення', async () => {
+        const store = makeStore();
+        await store.dispatch(fetchUsers({ list: async () => { throw new Error('Network down'); } }));
+        expect(store.getState().users.status).toBe('failed');
+        expect(store.getState().users.error).toBe('Network down');
+      });
+  - id: redux-selector
+    variants: [{"selectVisibleTodos":"selectFilteredTodos"},{"selectVisibleTodos":"selectShownTodos"}]
+    order: 7
+    type: code
+    language: ts
+    title: Мемоізований селектор
+    difficulty: 3
+    prompt: |
+      Стан `{ todos: { id, title, done }[], filter: 'all' | 'done' | 'active' }`. Напишіть `selectVisibleTodos` через `createSelector`,
+      що повертає справи за фільтром. Для того самого стану селектор має повертати **той самий масив** (посилання), щоб компонент не перерендерювався.
+    starter: |
+      import { createSelector } from '@reduxjs/toolkit';
+
+      type State = { todos: { id: number; title: string; done: boolean }[]; filter: 'all' | 'done' | 'active' };
+
+      export const selectVisibleTodos = (state: State) => state.todos.filter(() => true);
+    solution: |
+      import { createSelector } from '@reduxjs/toolkit';
+
+      type State = { todos: { id: number; title: string; done: boolean }[]; filter: 'all' | 'done' | 'active' };
+
+      const selectTodos = (state: State) => state.todos;
+      const selectFilter = (state: State) => state.filter;
+
+      export const selectVisibleTodos = createSelector([selectTodos, selectFilter], (todos, filter) =>
+        filter === 'all' ? todos : todos.filter((t) => (filter === 'done' ? t.done : !t.done)),
+      );
+    tests: |
+      import { selectVisibleTodos } from './solution';
+
+      const todos = [
+        { id: 1, title: 'a', done: true },
+        { id: 2, title: 'b', done: false },
+      ];
+      test('фільтрує', () => {
+        expect(selectVisibleTodos({ todos, filter: 'done' }).map((t) => t.id)).toEqual([1]);
+        expect(selectVisibleTodos({ todos, filter: 'active' }).map((t) => t.id)).toEqual([2]);
+        expect(selectVisibleTodos({ todos, filter: 'all' })).toHaveLength(2);
+      });
+      test('мемоізує результат для того самого стану', () => {
+        const state = { todos, filter: 'active' as const };
+        expect(selectVisibleTodos(state)).toBe(selectVisibleTodos(state));
+      });
+  - id: redux-react
+    variants: [{"Counter":"Clicker"},{"Counter":"CountView"}]
+    order: 8
+    type: code
+    language: tsx
+    title: Підключити до React
+    difficulty: 4
+    prompt: |
+      Слайс лічильника вже є. Напишіть компонент `Counter`, що через `useSelector` показує `Значення: N` і через `useDispatch` відправляє `incremented()` по кнопці «+1»,
+      та `App({ store })`, що загортає `Counter` у `<Provider store={store}>`.
+    starter: |
+      import { configureStore, createSlice } from '@reduxjs/toolkit';
+
+      const slice = createSlice({
+        name: 'counter',
+        initialState: { value: 0 },
+        reducers: { incremented: (s) => void (s.value += 1) },
+      });
+      export const { incremented } = slice.actions;
+      export const makeStore = () => configureStore({ reducer: { counter: slice.reducer } });
+
+      export function Counter() {
+        return <p>Значення: 0</p>;
+      }
+
+      export function App({ store }: { store: ReturnType<typeof makeStore> }) {
+        return <Counter />;
+      }
+
+      export const Preview = () => <App store={makeStore()} />;
+    solution: |
+      import { configureStore, createSlice } from '@reduxjs/toolkit';
+      import { Provider, useDispatch, useSelector } from 'react-redux';
+
+      const slice = createSlice({
+        name: 'counter',
+        initialState: { value: 0 },
+        reducers: { incremented: (s) => void (s.value += 1) },
+      });
+      export const { incremented } = slice.actions;
+      export const makeStore = () => configureStore({ reducer: { counter: slice.reducer } });
+      type RootState = ReturnType<ReturnType<typeof makeStore>['getState']>;
+
+      export function Counter() {
+        const value = useSelector((s: RootState) => s.counter.value);
+        const dispatch = useDispatch();
+        return (
+          <div>
+            <p>Значення: {value}</p>
+            <button onClick={() => dispatch(incremented())}>+1</button>
+          </div>
+        );
+      }
+
+      export function App({ store }: { store: ReturnType<typeof makeStore> }) {
+        return (
+          <Provider store={store}>
+            <Counter />
+          </Provider>
+        );
+      }
+
+      export const Preview = () => <App store={makeStore()} />;
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { App, makeStore } from './solution';
+
+      test('кнопка змінює стан у store', () => {
+        const store = makeStore();
+        render(<App store={store} />);
+        fireEvent.click(screen.getByRole('button', { name: '+1' }));
+        fireEvent.click(screen.getByRole('button', { name: '+1' }));
+        expect(screen.getByText('Значення: 2')).toBeInTheDocument();
+        expect(store.getState().counter.value).toBe(2);
+      });
+  - id: redux-where-quiz
+    order: 9
+    type: quiz
+    title: Що тримати в Redux
+    difficulty: 4
+    prompt: Що доречно тримати в Redux-сторі? (кілька відповідей)
+    options:
+      - Вміст кошика, який видно в шапці і на сторінці оформлення
+      - Значення поля пошуку в одному компоненті
+      - Дані поточного користувача й ролі
+      - Стан «відкрито/закрито» одного випадного меню
+    answer: [0, 2]
+  - id: redux-in-project
+    order: 10
+    type: open
+    title: Redux у своєму проєкті
+    difficulty: 4
+    prompt: Якщо у проєкті є Redux, проведіть ревізію (або спробуйте RTK у новому міні-проєкті).
+    checklist:
+      - Компоненти читають стан через іменовані селектори
+      - Ручні thunk для серверних даних замінено або заплановано замінити на RTK Query
+      - Локальний UI-стан винесено зі стору в компоненти

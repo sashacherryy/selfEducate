@@ -1,0 +1,37 @@
+{
+  "name": "learn",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Локальний веб-застосунок для самостійного навчання: опитування, роудмапа, теорія, задачі прямо в браузері та інтервальне повторення.",
+  "type": "module",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "packages/sandbox"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "db": "node scripts/db.mjs",
+    "db:migrate": "npm run build -w @learn/api && npm run migration:run -w @learn/api",
+    "build": "npm run build -w @learn/sandbox && npm run build -w @learn/api && npm run build -w @learn/web",
+    "start": "node scripts/dev.mjs --prod",
+    "typecheck": "npm run typecheck -w @learn/sandbox && npm run typecheck -w @learn/api && npm run typecheck -w @learn/web",
+    "test": "npm run test:api && npm run test:e2e",
+    "test:api": "npm run test -w @learn/api",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "verify-content": "playwright test --config e2e/playwright.config.ts verify-content",
+    "validate-content": "npm run validate-content -w @learn/api"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "embedded-postgres": "^18.7.0-beta.19",
+    "pg": "^8.23.1"
+  },
+  "allowScripts": {
+    "@embedded-postgres/darwin-arm64@18.7.0-beta.19": true,
+    "@swc/core@1.16.30": true
+  }
+}

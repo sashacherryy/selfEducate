@@ -1,0 +1,288 @@
+id: http-rest
+title: HTTP і REST API
+level: intern
+area: fundamentals
+summary: Методи, статус-коди, заголовки, ресурси, пагінація і кешування — контракт між фронтендом і бекендом.
+tags: [http]
+estimatedHours: 2.5
+cheatsheet:
+  - "GET читає, POST створює, PUT замінює, PATCH змінює частково, DELETE видаляє."
+  - "Ідемпотентні: GET, PUT, DELETE — їх безпечно повторити."
+  - "201 + Location після створення; 204 без тіла; 304 — дані не змінились."
+  - "401 — хто ви?; 403 — вам не можна; 404 — немає; 409 — конфлікт; 422 — невалідні дані."
+  - "Ресурси — іменники в множині, фільтри й пагінація — у query."
+  - "ETag + If-None-Match заощаджують трафік."
+cards:
+  - q: Які HTTP-методи ідемпотентні?
+    a: GET, HEAD, PUT, DELETE (і OPTIONS). POST — ні; PATCH не гарантовано.
+  - q: Чим 401 відрізняється від 403?
+    a: 401 — клієнт не автентифікований; 403 — автентифікований, але не має прав.
+  - q: Який статус і заголовок повертати після створення ресурсу?
+    a: 201 Created і заголовок Location з адресою нового ресурсу.
+  - q: Як працює ETag?
+    a: Сервер віддає хеш версії; клієнт надсилає його в If-None-Match, і якщо версія та сама — отримує 304 без тіла.
+  - q: Чому курсорна пагінація краща за offset на великих списках?
+    a: Вона стабільна при вставках/видаленнях і не змушує БД пропускати N рядків.
+  - q: Коли повертати 409?
+    a: Коли запит конфліктує з поточним станом, наприклад, email уже зайнятий або версія застаріла.
+tasks:
+  - id: http-idempotent
+    order: 1
+    type: quiz
+    title: Ідемпотентні методи
+    difficulty: 1
+    required: true
+    prompt: Які методи ідемпотентні? (кілька відповідей)
+    options: [GET, POST, PUT, DELETE]
+    answer: [0, 2, 3]
+  - id: http-status-quiz
+    order: 2
+    type: quiz
+    title: Правильний статус
+    difficulty: 1
+    prompt: Користувач з дійсним токеном намагається видалити чужий коментар. Що повернути?
+    options: ["401 Unauthorized", "403 Forbidden", "404 Not Found", "400 Bad Request"]
+    answer: [1]
+    explanation: Користувач відомий, але дії заборонені — це 403. 404 інколи використовують, щоб приховати існування ресурсу, але базова відповідь — 403.
+  - id: http-flow-order
+    order: 3
+    type: order
+    title: Шлях запиту
+    difficulty: 2
+    prompt: Розставте етапи того, що відбувається, коли браузер вперше відкриває https://api.example.com/users.
+    items:
+      - DNS знаходить IP-адресу домену
+      - Встановлюється TCP-зʼєднання
+      - TLS-рукостискання (HTTPS)
+      - Браузер надсилає HTTP-запит GET /users
+      - Сервер обробляє запит і надсилає відповідь
+      - Браузер читає статус, заголовки і тіло
+  - id: http-status-for
+    variants: [{"statusFor":"httpStatusFor"},{"statusFor":"toStatusCode"}]
+    order: 4
+    type: code
+    language: ts
+    title: Статус для результату операції
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть `statusFor(result)` для результатів сервісу:
+      `{ kind: 'created' }` → 201, `{ kind: 'ok' }` → 200, `{ kind: 'deleted' }` → 204, `{ kind: 'not-found' }` → 404,
+      `{ kind: 'invalid' }` → 422, `{ kind: 'conflict' }` → 409, `{ kind: 'forbidden' }` → 403, `{ kind: 'unauthenticated' }` → 401.
+    starter: |
+      type Result = { kind: 'created' | 'ok' | 'deleted' | 'not-found' | 'invalid' | 'conflict' | 'forbidden' | 'unauthenticated' };
+
+      export function statusFor(result: Result): number {
+        return 200;
+      }
+    solution: |
+      type Result = { kind: 'created' | 'ok' | 'deleted' | 'not-found' | 'invalid' | 'conflict' | 'forbidden' | 'unauthenticated' };
+
+      const STATUS: Record<Result['kind'], number> = {
+        created: 201,
+        ok: 200,
+        deleted: 204,
+        'not-found': 404,
+        invalid: 422,
+        conflict: 409,
+        forbidden: 403,
+        unauthenticated: 401,
+      };
+
+      export function statusFor(result: Result): number {
+        return STATUS[result.kind];
+      }
+    tests: |
+      import { statusFor } from './solution';
+
+      test.each([
+        ['created', 201], ['ok', 200], ['deleted', 204], ['not-found', 404],
+        ['invalid', 422], ['conflict', 409], ['forbidden', 403], ['unauthenticated', 401],
+      ])('%s → %s', (kind, status) => {
+        expect(statusFor({ kind } as any)).toBe(status);
+      });
+  - id: http-query
+    variants: [{"parseListQuery":"readListParams"},{"parseListQuery":"parsePagination"}]
+    order: 5
+    type: code
+    language: ts
+    title: Параметри пагінації з query
+    difficulty: 2
+    prompt: |
+      Напишіть `parseListQuery(url: string)`, що повертає `{ limit, offset, sort }` з query-рядка:
+      - `limit` — ціле від 1 до 100, за замовчуванням 20 (некоректне → 20, більше 100 → 100);
+      - `offset` — ціле ≥ 0, за замовчуванням 0;
+      - `sort` — `'asc'` або `'desc'`, за замовчуванням `'desc'`.
+      Скористайтеся `new URL(url)` і `searchParams`.
+    starter: |
+      export function parseListQuery(url: string) {
+        return { limit: 20, offset: 0, sort: 'desc' };
+      }
+    solution: |
+      export function parseListQuery(url: string) {
+        const q = new URL(url).searchParams;
+        const int = (v: string | null) => (v !== null && /^\d+$/.test(v) ? Number(v) : null);
+        const rawLimit = int(q.get('limit'));
+        const limit = rawLimit === null || rawLimit < 1 ? 20 : Math.min(rawLimit, 100);
+        const offset = int(q.get('offset')) ?? 0;
+        const sort = q.get('sort') === 'asc' ? 'asc' : 'desc';
+        return { limit, offset, sort };
+      }
+    tests: |
+      import { parseListQuery } from './solution';
+
+      test('значення за замовчуванням', () => {
+        expect(parseListQuery('https://api.test/orders')).toEqual({ limit: 20, offset: 0, sort: 'desc' });
+      });
+      test('коректні параметри', () => {
+        expect(parseListQuery('https://api.test/orders?limit=5&offset=10&sort=asc')).toEqual({ limit: 5, offset: 10, sort: 'asc' });
+      });
+      test('обмеження і некоректні значення', () => {
+        expect(parseListQuery('https://api.test/o?limit=1000&offset=-3&sort=up')).toEqual({ limit: 100, offset: 0, sort: 'desc' });
+        expect(parseListQuery('https://api.test/o?limit=abc')).toEqual({ limit: 20, offset: 0, sort: 'desc' });
+      });
+  - id: http-rest-routes
+    order: 6
+    type: quiz
+    title: REST-маршрути
+    difficulty: 3
+    prompt: Які маршрути відповідають REST-стилю для замовлень користувача? (кілька відповідей)
+    options: ["GET /users/42/orders", "POST /createOrder", "PATCH /orders/7", "GET /getOrderById?id=7", "DELETE /orders/7"]
+    answer: [0, 2, 4]
+  - id: http-handler
+    variants: [{"handle":"handleRequest"},{"handle":"route"}]
+    order: 7
+    type: code
+    language: ts
+    title: Обробник на Web API (Request → Response)
+    difficulty: 3
+    required: true
+    prompt: |
+      Так виглядають route handlers у Next.js і сучасні рантайми. Напишіть `async function handle(req: Request): Promise<Response>` для маленького API нотаток (дані в памʼяті `notes`):
+      - `GET /notes` → 200 і JSON-масив нотаток;
+      - `POST /notes` з тілом `{ text }` → 201, JSON створеної нотатки `{ id, text }` і заголовок `Location: /notes/<id>`; якщо `text` порожній чи відсутній → 422 з `{ message: 'text is required' }`;
+      - інші шляхи → 404.
+    starter: |
+      const notes: { id: number; text: string }[] = [];
+
+      export async function handle(req: Request): Promise<Response> {
+        return new Response('not implemented', { status: 501 });
+      }
+    solution: |
+      const notes: { id: number; text: string }[] = [];
+      let nextId = 1;
+
+      const json = (data: unknown, init: ResponseInit = {}) =>
+        new Response(JSON.stringify(data), { ...init, headers: { 'content-type': 'application/json', ...(init.headers ?? {}) } });
+
+      export async function handle(req: Request): Promise<Response> {
+        const { pathname } = new URL(req.url);
+        if (pathname !== '/notes') return json({ message: 'Not Found' }, { status: 404 });
+        if (req.method === 'GET') return json(notes);
+        if (req.method === 'POST') {
+          const body = (await req.json().catch(() => ({}))) as { text?: unknown };
+          if (typeof body.text !== 'string' || !body.text.trim()) return json({ message: 'text is required' }, { status: 422 });
+          const note = { id: nextId++, text: body.text };
+          notes.push(note);
+          return json(note, { status: 201, headers: { location: `/notes/${note.id}` } });
+        }
+        return json({ message: 'Method Not Allowed' }, { status: 405 });
+      }
+    tests: |
+      import { handle } from './solution';
+
+      const post = (body: unknown) =>
+        handle(new Request('http://api.test/notes', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }));
+
+      test('POST створює нотатку: 201 і Location', async () => {
+        const res = await post({ text: 'купити каву' });
+        expect(res.status).toBe(201);
+        const note = await res.json();
+        expect(note).toMatchObject({ text: 'купити каву' });
+        expect(res.headers.get('location')).toBe(`/notes/${note.id}`);
+      });
+      test('GET повертає список', async () => {
+        const res = await handle(new Request('http://api.test/notes'));
+        expect(res.status).toBe(200);
+        expect((await res.json()).length).toBeGreaterThan(0);
+      });
+      test('порожній text → 422', async () => {
+        const res = await post({ text: '' });
+        expect(res.status).toBe(422);
+        expect(await res.json()).toEqual({ message: 'text is required' });
+      });
+      test('невідомий шлях → 404', async () => {
+        expect((await handle(new Request('http://api.test/other'))).status).toBe(404);
+      });
+  - id: http-etag
+    variants: [{"conditionalGet":"getWithEtag"},{"conditionalGet":"respondConditionally"}]
+    order: 8
+    type: code
+    language: ts
+    title: ETag і 304
+    difficulty: 4
+    prompt: |
+      Напишіть `conditionalGet(req: Request, body: string): Promise<Response>`:
+      обчисліть ETag як `"` + SHA-256 тіла в hex (перші 16 символів) + `"` (через `crypto.subtle.digest`).
+      Якщо заголовок `If-None-Match` збігається з ETag → 304 без тіла. Інакше 200 з тілом, заголовками `ETag` і `Cache-Control: no-cache`.
+    starter: |
+      export async function conditionalGet(req: Request, body: string): Promise<Response> {
+        return new Response(body, { status: 200 });
+      }
+    solution: |
+      async function etagOf(body: string): Promise<string> {
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+        const hex = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+        return `"${hex.slice(0, 16)}"`;
+      }
+
+      export async function conditionalGet(req: Request, body: string): Promise<Response> {
+        const etag = await etagOf(body);
+        if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { etag } });
+        return new Response(body, { status: 200, headers: { etag, 'cache-control': 'no-cache' } });
+      }
+    tests: |
+      import { conditionalGet } from './solution';
+
+      test('перший запит: 200 з ETag', async () => {
+        const res = await conditionalGet(new Request('http://x/'), 'hello');
+        expect(res.status).toBe(200);
+        expect(res.headers.get('etag')).toMatch(/^"[0-9a-f]{16}"$/);
+        expect(res.headers.get('cache-control')).toBe('no-cache');
+        expect(await res.text()).toBe('hello');
+      });
+      test('повторний запит з тим самим ETag: 304', async () => {
+        const first = await conditionalGet(new Request('http://x/'), 'hello');
+        const etag = first.headers.get('etag')!;
+        const res = await conditionalGet(new Request('http://x/', { headers: { 'if-none-match': etag } }), 'hello');
+        expect(res.status).toBe(304);
+      });
+      test('дані змінились: знову 200', async () => {
+        const first = await conditionalGet(new Request('http://x/'), 'v1');
+        const res = await conditionalGet(new Request('http://x/', { headers: { 'if-none-match': first.headers.get('etag')! } }), 'v2');
+        expect(res.status).toBe(200);
+      });
+  - id: http-cache-quiz
+    order: 9
+    type: quiz
+    title: Кешування
+    difficulty: 4
+    prompt: "Відповідь має `Cache-Control: no-store`. Що це означає?"
+    options:
+      - Можна кешувати, але перевіряти щоразу
+      - Не можна зберігати відповідь у жодному кеші
+      - Кешувати лише в браузері, не в CDN
+      - Кешувати назавжди
+    answer: [1]
+    explanation: no-cache — зберігати можна, але перевіряти актуальність; no-store — не зберігати взагалі (персональні чи чутливі дані).
+  - id: http-in-project
+    order: 10
+    type: open
+    title: Ревʼю API свого проєкту
+    difficulty: 4
+    prompt: Пройдіться по ендпоінтах свого або робочого проєкту.
+    checklist:
+      - Створення повертає 201 (і Location), видалення — 204
+      - Помилки валідації мають один формат і статус 400 або 422
+      - Списки мають пагінацію з лімітом за замовчуванням
+      - Записав, які запити варто захистити Idempotency-Key

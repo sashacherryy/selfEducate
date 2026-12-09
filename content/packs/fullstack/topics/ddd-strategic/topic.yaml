@@ -1,0 +1,573 @@
+id: ddd-strategic
+title: "DDD: стратегічне проєктування"
+level: middle
+area: architecture
+summary: Обмежені контексти і єдина мова, event storming, карта контекстів, ACL, інтеграційні події, outbox, ідемпотентні споживачі й саги.
+prerequisites: [ddd-building-blocks]
+tags: [ddd, typescript]
+estimatedHours: 3
+cheatsheet:
+  - "Bounded context — межа, де модель і слова мають одне значення."
+  - "Event storming: події → команди → агрегати → межі."
+  - "ACL перекладає чужу модель на свою на кордоні."
+  - "Інтеграційна подія — версіонована, мінімальний публічний payload."
+  - "Outbox: подія в тій самій транзакції, доставка окремо."
+  - "Доставка «щонайменше раз» → споживач ідемпотентний за eventId."
+  - "Сага: кроки з компенсаціями замість розподіленої транзакції."
+cards:
+  - q: Що таке обмежений контекст?
+    a: Межа, всередині якої модель і терміни мають одне чітке значення.
+  - q: Навіщо Anti-Corruption Layer?
+    a: Щоб чужа незручна модель (стороннє API, легасі) не просочувалась у домен — переклад відбувається на кордоні.
+  - q: Яку проблему вирішує Outbox?
+    a: "Втрату подій при подвійному записі: подія зберігається в тій самій транзакції, що й дані."
+  - q: Чому споживач подій має бути ідемпотентним?
+    a: Доставка «щонайменше раз» означає можливі дублікати; повторна обробка не має змінювати результат.
+  - q: Що таке компенсація в сазі?
+    a: Дія, яка скасовує ефект попереднього кроку, наприклад зняття резерву після невдалої оплати.
+  - q: Чим інтеграційна подія відрізняється від доменної?
+    a: Вона публічна для інших контекстів, стабільна й версіонована, з мінімумом даних; доменна — внутрішня деталь контексту.
+tasks:
+  - id: ddds-language-quiz
+    order: 1
+    type: quiz
+    title: Єдина мова
+    difficulty: 1
+    required: true
+    prompt: "Бізнес каже «клієнт оформив замовлення». Який код краще відображає єдину мову?"
+    options:
+      - "orderService.updateStatus(orderId, 2)"
+      - "order.place()"
+      - "db.orders.update({ status_id: 2 })"
+      - "orderManager.process(orderDto, true)"
+    answer: [1]
+  - id: ddds-event-storming
+    order: 2
+    type: order
+    title: Event storming
+    difficulty: 2
+    prompt: Розставте кроки сесії event storming.
+    items:
+      - Виписати доменні події в минулому часі
+      - Розкласти події на часовій лінії
+      - Додати команди, що їх спричиняють, і акторів
+      - Знайти агрегати, які приймають рішення
+      - Згрупувати в обмежені контексти
+  - id: ddds-context-mapping
+    variants: [{"CrmCustomer":"SalesCustomer","toPayer":"asPayer"},{"CrmCustomer":"CrmContact","Payer":"BillingParty","toPayer":"toBillingParty"}]
+    order: 3
+    type: code
+    language: ts
+    title: Модель для іншого контексту
+    difficulty: 2
+    required: true
+    prompt: |
+      CRM зберігає багато полів про клієнта, а контексту «Оплата» потрібен лише `Payer`.
+      Напишіть `toPayer(customer)`:
+      - `payerId` — `customer.id`;
+      - для компанії (`company` є): `legalName` = назва компанії, `taxId` = ЄДРПОУ (рівно 8 цифр);
+        для фізособи: `legalName` = `"Імʼя Прізвище"`, `taxId` = ІПН (рівно 10 цифр);
+      - `email` — `billingEmail`, якщо є, інакше `email`;
+      - невалідний податковий номер → `Error('Invalid tax id')`. Жодних інших полів у результаті.
+    starter: |
+      export type CrmCustomer = {
+        id: string;
+        firstName: string;
+        lastName: string;
+        email: string;
+        billingEmail?: string;
+        ipn?: string;
+        company?: { name: string; edrpou: string };
+        phone?: string;
+        marketingConsent: boolean;
+        notes: string[];
+      };
+      export type Payer = { payerId: string; legalName: string; taxId: string; email: string };
+
+      export function toPayer(c: CrmCustomer): Payer {
+        return { ...c } as any;
+      }
+    solution: |
+      export type CrmCustomer = {
+        id: string;
+        firstName: string;
+        lastName: string;
+        email: string;
+        billingEmail?: string;
+        ipn?: string;
+        company?: { name: string; edrpou: string };
+        phone?: string;
+        marketingConsent: boolean;
+        notes: string[];
+      };
+      export type Payer = { payerId: string; legalName: string; taxId: string; email: string };
+
+      export function toPayer(c: CrmCustomer): Payer {
+        const taxId = c.company ? c.company.edrpou : (c.ipn ?? '');
+        const valid = c.company ? /^\d{8}$/.test(taxId) : /^\d{10}$/.test(taxId);
+        if (!valid) throw new Error('Invalid tax id');
+        return {
+          payerId: c.id,
+          legalName: c.company ? c.company.name : `${c.firstName} ${c.lastName}`,
+          taxId,
+          email: c.billingEmail ?? c.email,
+        };
+      }
+    tests: |
+      import { toPayer } from './solution';
+
+      const base = { firstName: 'Олена', lastName: 'Коваль', email: 'olena@x.io', marketingConsent: true, notes: ['VIP'], phone: '+380' };
+
+      test('фізособа', () => {
+        expect(toPayer({ ...base, id: 'c1', ipn: '1234567890' })).toEqual({
+          payerId: 'c1', legalName: 'Олена Коваль', taxId: '1234567890', email: 'olena@x.io',
+        });
+      });
+      test('компанія з окремим email для рахунків', () => {
+        expect(
+          toPayer({ ...base, id: 'c2', billingEmail: 'acc@firm.ua', company: { name: 'ТОВ «Чайна»', edrpou: '12345678' } }),
+        ).toEqual({ payerId: 'c2', legalName: 'ТОВ «Чайна»', taxId: '12345678', email: 'acc@firm.ua' });
+      });
+      test('невалідні податкові номери', () => {
+        expect(() => toPayer({ ...base, id: 'c3', ipn: '123' })).toThrow('Invalid tax id');
+        expect(() => toPayer({ ...base, id: 'c4' })).toThrow('Invalid tax id');
+        expect(() => toPayer({ ...base, id: 'c5', company: { name: 'X', edrpou: '1234567890' } })).toThrow('Invalid tax id');
+      });
+  - id: ddds-acl
+    variants: [{"translate":"toPaymentResult"},{"translate":"adaptGatewayResponse"}]
+    order: 4
+    type: code
+    language: ts
+    title: Anti-Corruption Layer
+    difficulty: 3
+    prompt: |
+      Платіжний провайдер відповідає так: `{ tx_id, amount: "12.50", currency_code: "980", status_code: "00" }`.
+      Напишіть `translate(response)` у доменний `PaymentResult`:
+      - `status_code` `"00"` → `{ kind: 'paid', transactionId, cents, currency }`;
+      - `"51"` → `{ kind: 'declined', transactionId, reason: 'insufficient_funds' }`, будь-який інший → `reason: 'rejected'`;
+      - `currency_code`: `980` → `UAH`, `840` → `USD`, `978` → `EUR`, інше → `Error('Unsupported currency')`;
+      - `amount` — рядок з крапкою; перетворіть на цілі копійки без похибок (`"0.29"` → 29, `"12.5"` → 1250).
+    starter: |
+      type ProviderResponse = { tx_id: string; amount: string; currency_code: string; status_code: string };
+      export type PaymentResult =
+        | { kind: 'paid'; transactionId: string; cents: number; currency: 'UAH' | 'USD' | 'EUR' }
+        | { kind: 'declined'; transactionId: string; reason: 'insufficient_funds' | 'rejected' };
+
+      export function translate(r: ProviderResponse): PaymentResult {
+        return { kind: 'paid', transactionId: r.tx_id, cents: parseFloat(r.amount) * 100, currency: r.currency_code as any };
+      }
+    solution: |
+      type ProviderResponse = { tx_id: string; amount: string; currency_code: string; status_code: string };
+      export type PaymentResult =
+        | { kind: 'paid'; transactionId: string; cents: number; currency: 'UAH' | 'USD' | 'EUR' }
+        | { kind: 'declined'; transactionId: string; reason: 'insufficient_funds' | 'rejected' };
+
+      const CURRENCIES: Record<string, 'UAH' | 'USD' | 'EUR'> = { '980': 'UAH', '840': 'USD', '978': 'EUR' };
+
+      function toCents(amount: string): number {
+        const [whole, fraction = ''] = amount.trim().split('.');
+        return Number(whole) * 100 + Number(fraction.padEnd(2, '0').slice(0, 2));
+      }
+
+      export function translate(r: ProviderResponse): PaymentResult {
+        if (r.status_code !== '00') {
+          return { kind: 'declined', transactionId: r.tx_id, reason: r.status_code === '51' ? 'insufficient_funds' : 'rejected' };
+        }
+        const currency = CURRENCIES[r.currency_code];
+        if (!currency) throw new Error('Unsupported currency');
+        return { kind: 'paid', transactionId: r.tx_id, cents: toCents(r.amount), currency };
+      }
+    tests: |
+      import { translate } from './solution';
+
+      const ok = (amount: string, currency_code = '980') => translate({ tx_id: 't1', amount, currency_code, status_code: '00' });
+
+      test('успішна оплата', () => {
+        expect(ok('12.50')).toEqual({ kind: 'paid', transactionId: 't1', cents: 1250, currency: 'UAH' });
+        expect(ok('100', '840')).toMatchObject({ cents: 10000, currency: 'USD' });
+      });
+      test('копійки без похибок', () => {
+        expect(ok('0.29')).toMatchObject({ cents: 29 });
+        expect(ok('12.5')).toMatchObject({ cents: 1250 });
+        expect(ok('1.15')).toMatchObject({ cents: 115 });
+      });
+      test('відмови', () => {
+        expect(translate({ tx_id: 't2', amount: '5', currency_code: '980', status_code: '51' })).toEqual({
+          kind: 'declined', transactionId: 't2', reason: 'insufficient_funds',
+        });
+        expect(translate({ tx_id: 't3', amount: '5', currency_code: '980', status_code: '05' })).toMatchObject({ reason: 'rejected' });
+      });
+      test('невідома валюта', () => {
+        expect(() => ok('1', '999')).toThrow('Unsupported currency');
+      });
+  - id: ddds-relationship-quiz
+    order: 5
+    type: quiz
+    title: Який звʼязок контекстів
+    difficulty: 3
+    prompt: "Ви інтегруєтеся з легасі-ERP: дивні назви полів, коди статусів числами, змінити її неможливо. Що обрати?"
+    options: ["Shared Kernel", "Conformist — використовувати її модель скрізь", "Anti-Corruption Layer", "Злити бази даних"]
+    answer: [2]
+  - id: ddds-idempotent-consumer
+    variants: [{"ShippingInbox":"DeliveryInbox","toIntegrationEvent":"asIntegrationEvent"},{"ShippingInbox":"WarehouseInbox"}]
+    order: 6
+    type: code
+    language: ts
+    title: Інтеграційна подія та ідемпотентний споживач
+    difficulty: 3
+    prompt: |
+      1. `toIntegrationEvent(domainEvent, eventId, occurredAt)` перетворює внутрішню подію замовлення на публічну
+         `{ eventId, type: 'ordering.order-placed.v1', occurredAt: ISO-рядок, data: { orderId, address } }` — без внутрішніх полів (`internalNotes`, `margin`).
+      2. `ShippingInbox.handle(event)` створює відправлення `{ orderId, address }` у `shipments` **один раз**:
+         повтор з тим самим `eventId` ігнорується; події інших типів — теж.
+    starter: |
+      type OrderPlaced = { orderId: string; address: string; internalNotes: string; margin: number };
+      export type IntegrationEvent = { eventId: string; type: string; occurredAt: string; data: Record<string, unknown> };
+
+      export function toIntegrationEvent(e: OrderPlaced, eventId: string, occurredAt: Date): IntegrationEvent {
+        return { eventId, type: 'OrderPlaced', occurredAt: String(occurredAt), data: e };
+      }
+
+      export class ShippingInbox {
+        shipments: { orderId: string; address: string }[] = [];
+        handle(event: IntegrationEvent) {
+          this.shipments.push(event.data as any);
+        }
+      }
+    solution: |
+      type OrderPlaced = { orderId: string; address: string; internalNotes: string; margin: number };
+      export type IntegrationEvent = { eventId: string; type: string; occurredAt: string; data: Record<string, unknown> };
+
+      export function toIntegrationEvent(e: OrderPlaced, eventId: string, occurredAt: Date): IntegrationEvent {
+        return {
+          eventId,
+          type: 'ordering.order-placed.v1',
+          occurredAt: occurredAt.toISOString(),
+          data: { orderId: e.orderId, address: e.address },
+        };
+      }
+
+      export class ShippingInbox {
+        shipments: { orderId: string; address: string }[] = [];
+        private processed = new Set<string>();
+
+        handle(event: IntegrationEvent) {
+          if (event.type !== 'ordering.order-placed.v1') return;
+          if (this.processed.has(event.eventId)) return;
+          this.processed.add(event.eventId);
+          const { orderId, address } = event.data as { orderId: string; address: string };
+          this.shipments.push({ orderId, address });
+        }
+      }
+    tests: |
+      import { ShippingInbox, toIntegrationEvent } from './solution';
+
+      const domain = { orderId: 'o1', address: 'Київ, Хрещатик 1', internalNotes: 'знижка за скаргу', margin: 0.31 };
+      const event = toIntegrationEvent(domain, 'e1', new Date('2026-03-01T10:00:00Z'));
+
+      test('публічна подія без внутрішніх полів', () => {
+        expect(event).toEqual({
+          eventId: 'e1',
+          type: 'ordering.order-placed.v1',
+          occurredAt: '2026-03-01T10:00:00.000Z',
+          data: { orderId: 'o1', address: 'Київ, Хрещатик 1' },
+        });
+      });
+      test('дублікати не створюють друге відправлення', () => {
+        const inbox = new ShippingInbox();
+        inbox.handle(event);
+        inbox.handle(event);
+        inbox.handle({ ...event });
+        expect(inbox.shipments).toEqual([{ orderId: 'o1', address: 'Київ, Хрещатик 1' }]);
+      });
+      test('інші події ігноруються', () => {
+        const inbox = new ShippingInbox();
+        inbox.handle({ ...event, eventId: 'e2', type: 'billing.invoice-paid.v1' });
+        expect(inbox.shipments).toEqual([]);
+      });
+  - id: ddds-outbox
+    variants: [{"OutboxRelay":"OutboxPublisher","OrderService":"CheckoutService"},{"OutboxRelay":"OutboxDispatcher","InMemoryDb":"FakeDb"}]
+    order: 7
+    type: code
+    language: ts
+    title: Outbox
+    difficulty: 4
+    required: true
+    prompt: |
+      Зараз `OrderService.place` зберігає замовлення і одразу публікує подію в шину — якщо шина впала, подія губиться.
+      Переробіть:
+      - `place(order)` у **одній** `db.transaction` зберігає замовлення і додає запис в outbox `{ id, event, sentAt: null }` (id — з `newId()`); шину не викликає;
+      - `OutboxRelay.flush()` публікує записи з `sentAt === null` по черзі й ставить `sentAt = now()`;
+        якщо публікація впала — зупиняється, а цей і наступні записи лишаються на наступний раз; повертає кількість відправлених.
+    starter: |
+      export type Order = { id: string; total: number };
+      export type OutboxRecord = { id: string; event: { type: string; orderId: string }; sentAt: Date | null };
+
+      /** Проста база в памʼяті з транзакціями (готова, не змінюйте). */
+      export class InMemoryDb {
+        orders = new Map<string, Order>();
+        outbox: OutboxRecord[] = [];
+        async transaction<T>(fn: (tx: InMemoryDb) => Promise<T>): Promise<T> {
+          const snapshot = { orders: new Map(this.orders), outbox: this.outbox.map((r) => ({ ...r })) };
+          try {
+            return await fn(this);
+          } catch (e) {
+            this.orders = snapshot.orders;
+            this.outbox = snapshot.outbox;
+            throw e;
+          }
+        }
+      }
+
+      export class OrderService {
+        constructor(
+          private readonly db: InMemoryDb,
+          private readonly bus: { publish(e: unknown): Promise<void> },
+          private readonly newId: () => string,
+        ) {}
+        async place(order: Order) {
+          if (order.total <= 0) throw new Error('Invalid order');
+          this.db.orders.set(order.id, order);
+          await this.bus.publish({ type: 'OrderPlaced', orderId: order.id });
+        }
+      }
+
+      export class OutboxRelay {
+        constructor(
+          private readonly db: InMemoryDb,
+          private readonly bus: { publish(e: unknown): Promise<void> },
+          private readonly now: () => Date = () => new Date(),
+        ) {}
+        async flush(): Promise<number> {
+          return 0;
+        }
+      }
+    solution: |
+      export type Order = { id: string; total: number };
+      export type OutboxRecord = { id: string; event: { type: string; orderId: string }; sentAt: Date | null };
+
+      /** Проста база в памʼяті з транзакціями (готова, не змінюйте). */
+      export class InMemoryDb {
+        orders = new Map<string, Order>();
+        outbox: OutboxRecord[] = [];
+        async transaction<T>(fn: (tx: InMemoryDb) => Promise<T>): Promise<T> {
+          const snapshot = { orders: new Map(this.orders), outbox: this.outbox.map((r) => ({ ...r })) };
+          try {
+            return await fn(this);
+          } catch (e) {
+            this.orders = snapshot.orders;
+            this.outbox = snapshot.outbox;
+            throw e;
+          }
+        }
+      }
+
+      export class OrderService {
+        constructor(
+          private readonly db: InMemoryDb,
+          private readonly bus: { publish(e: unknown): Promise<void> },
+          private readonly newId: () => string,
+        ) {}
+        async place(order: Order) {
+          await this.db.transaction(async (tx) => {
+            tx.orders.set(order.id, order);
+            if (order.total <= 0) throw new Error('Invalid order');
+            tx.outbox.push({ id: this.newId(), event: { type: 'OrderPlaced', orderId: order.id }, sentAt: null });
+          });
+        }
+      }
+
+      export class OutboxRelay {
+        constructor(
+          private readonly db: InMemoryDb,
+          private readonly bus: { publish(e: unknown): Promise<void> },
+          private readonly now: () => Date = () => new Date(),
+        ) {}
+        async flush(): Promise<number> {
+          let sent = 0;
+          for (const record of this.db.outbox) {
+            if (record.sentAt) continue;
+            try {
+              await this.bus.publish(record.event);
+            } catch {
+              break;
+            }
+            record.sentAt = this.now();
+            sent++;
+          }
+          return sent;
+        }
+      }
+    tests: |
+      import { InMemoryDb, OrderService, OutboxRelay } from './solution';
+
+      function setup() {
+        const db = new InMemoryDb();
+        let n = 0;
+        let down = false;
+        const published: unknown[] = [];
+        const bus = {
+          publish: vi.fn(async (e: unknown) => {
+            if (down) throw new Error('bus down');
+            published.push(e);
+          }),
+        };
+        return {
+          db, bus, published,
+          setDown: (v: boolean) => (down = v),
+          service: new OrderService(db, bus, () => `m${++n}`),
+          relay: new OutboxRelay(db, bus, () => new Date('2026-03-01T00:00:00Z')),
+        };
+      }
+
+      test('place не залежить від шини', async () => {
+        const t = setup();
+        t.setDown(true);
+        await t.service.place({ id: 'o1', total: 100 });
+        expect(t.db.orders.has('o1')).toBe(true);
+        expect(t.db.outbox).toEqual([{ id: 'm1', event: { type: 'OrderPlaced', orderId: 'o1' }, sentAt: null }]);
+        expect(t.bus.publish).not.toHaveBeenCalled();
+      });
+      test('невдала транзакція не лишає ні замовлення, ні події', async () => {
+        const t = setup();
+        await expect(t.service.place({ id: 'bad', total: 0 })).rejects.toThrow('Invalid order');
+        expect(t.db.orders.has('bad')).toBe(false);
+        expect(t.db.outbox).toEqual([]);
+      });
+      test('relay доставляє, а при збої — повторює пізніше без дублікатів', async () => {
+        const t = setup();
+        await t.service.place({ id: 'o1', total: 100 });
+        await t.service.place({ id: 'o2', total: 200 });
+        t.setDown(true);
+        expect(await t.relay.flush()).toBe(0);
+        expect(t.db.outbox.every((r) => r.sentAt === null)).toBe(true);
+        t.setDown(false);
+        expect(await t.relay.flush()).toBe(2);
+        expect(await t.relay.flush()).toBe(0);
+        expect(t.published).toEqual([
+          { type: 'OrderPlaced', orderId: 'o1' },
+          { type: 'OrderPlaced', orderId: 'o2' },
+        ]);
+        expect(t.db.outbox[0]!.sentAt).toEqual(new Date('2026-03-01T00:00:00Z'));
+      });
+  - id: ddds-saga
+    variants: [{"CheckoutSaga":"OrderSaga"},{"CheckoutSaga":"PurchaseSaga"}]
+    order: 8
+    type: code
+    language: ts
+    title: Сага з компенсаціями
+    difficulty: 4
+    prompt: |
+      `CheckoutSaga.run(orderId)` виконує кроки: `inventory.reserve` → `payments.charge` → `shipping.schedule`.
+      - усе вдалося → `{ status: 'completed' }`;
+      - впала оплата → `inventory.release(orderId)`, результат `{ status: 'failed', reason: 'payment' }`;
+      - впала доставка → `payments.refund(orderId)` і `inventory.release(orderId)` (саме в такому порядку — зворотному до кроків), `{ status: 'failed', reason: 'shipping' }`;
+      - не вдався резерв → нічого компенсувати, `{ status: 'failed', reason: 'inventory' }`.
+    starter: |
+      type Step = (orderId: string) => Promise<void>;
+      export type Deps = {
+        inventory: { reserve: Step; release: Step };
+        payments: { charge: Step; refund: Step };
+        shipping: { schedule: Step };
+      };
+
+      export class CheckoutSaga {
+        constructor(private readonly d: Deps) {}
+        async run(orderId: string): Promise<{ status: 'completed' } | { status: 'failed'; reason: string }> {
+          await this.d.inventory.reserve(orderId);
+          await this.d.payments.charge(orderId);
+          await this.d.shipping.schedule(orderId);
+          return { status: 'completed' };
+        }
+      }
+    solution: |
+      type Step = (orderId: string) => Promise<void>;
+      export type Deps = {
+        inventory: { reserve: Step; release: Step };
+        payments: { charge: Step; refund: Step };
+        shipping: { schedule: Step };
+      };
+
+      export class CheckoutSaga {
+        constructor(private readonly d: Deps) {}
+        async run(orderId: string): Promise<{ status: 'completed' } | { status: 'failed'; reason: string }> {
+          const steps: { name: string; run: Step; undo?: Step }[] = [
+            { name: 'inventory', run: this.d.inventory.reserve, undo: this.d.inventory.release },
+            { name: 'payment', run: this.d.payments.charge, undo: this.d.payments.refund },
+            { name: 'shipping', run: this.d.shipping.schedule },
+          ];
+          const done: typeof steps = [];
+          for (const step of steps) {
+            try {
+              await step.run(orderId);
+              done.push(step);
+            } catch {
+              for (const prev of [...done].reverse()) await prev.undo?.(orderId);
+              return { status: 'failed', reason: step.name };
+            }
+          }
+          return { status: 'completed' };
+        }
+      }
+    tests: |
+      import { CheckoutSaga } from './solution';
+
+      function deps(failAt?: 'reserve' | 'charge' | 'schedule') {
+        const calls: string[] = [];
+        const step = (name: string) => async (id: string) => {
+          calls.push(`${name}:${id}`);
+          if (name === failAt) throw new Error(`${name} failed`);
+        };
+        return {
+          calls,
+          d: {
+            inventory: { reserve: step('reserve'), release: step('release') },
+            payments: { charge: step('charge'), refund: step('refund') },
+            shipping: { schedule: step('schedule') },
+          },
+        };
+      }
+
+      test('успіх', async () => {
+        const { d, calls } = deps();
+        expect(await new CheckoutSaga(d).run('o1')).toEqual({ status: 'completed' });
+        expect(calls).toEqual(['reserve:o1', 'charge:o1', 'schedule:o1']);
+      });
+      test('невдала оплата знімає резерв', async () => {
+        const { d, calls } = deps('charge');
+        expect(await new CheckoutSaga(d).run('o2')).toEqual({ status: 'failed', reason: 'payment' });
+        expect(calls).toEqual(['reserve:o2', 'charge:o2', 'release:o2']);
+      });
+      test('невдала доставка: повернення коштів, потім зняття резерву', async () => {
+        const { d, calls } = deps('schedule');
+        expect(await new CheckoutSaga(d).run('o3')).toEqual({ status: 'failed', reason: 'shipping' });
+        expect(calls).toEqual(['reserve:o3', 'charge:o3', 'schedule:o3', 'refund:o3', 'release:o3']);
+      });
+      test('невдалий резерв — без компенсацій', async () => {
+        const { d, calls } = deps('reserve');
+        expect(await new CheckoutSaga(d).run('o4')).toEqual({ status: 'failed', reason: 'inventory' });
+        expect(calls).toEqual(['reserve:o4']);
+      });
+  - id: ddds-monolith-quiz
+    order: 9
+    type: quiz
+    title: Мікросервіси чи моноліт
+    difficulty: 4
+    prompt: "Команда з 4 розробників, новий продукт, межі домену ще змінюються. Яка архітектура найрозумніша на старті?"
+    options:
+      - Мікросервіс на кожен агрегат
+      - Модульний моноліт з окремими модулями-контекстами і подіями між ними
+      - Один великий модуль без меж, розділимо пізніше
+      - Serverless-функція на кожен ендпоінт
+    answer: [1]
+    explanation: Модульний моноліт дає чіткі межі без витрат на розподілену систему; модуль із чіткими межами легко винести в сервіс, коли це справді знадобиться.
+  - id: ddds-in-project
+    order: 10
+    type: open
+    title: Карта контекстів свого продукту
+    difficulty: 4
+    prompt: Намалюйте карту контекстів свого проєкту (можна прямо на папері).
+    checklist:
+      - Виділив 3–6 обмежених контекстів і слова, що в них значать різне
+      - Позначив відносини (Customer–Supplier, ACL, Conformist) між ними
+      - Знайшов місце з подвійним записом «зберегти + опублікувати» і план переходу на outbox

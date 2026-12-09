@@ -1,0 +1,215 @@
+id: git-workflow
+title: Git у щоденній роботі
+level: intern
+area: fundamentals
+summary: Коміти, гілки, merge і rebase, віддалені репозиторії та безпечні звички командної роботи.
+tags: [git]
+estimatedHours: 2
+cheatsheet:
+  - "Робоча тека → `git add` → індекс → `git commit` → історія → `git push`."
+  - "Нова гілка: `git switch -c feature/x`."
+  - "Оновити гілку від main: `git fetch && git rebase origin/main`."
+  - "Після rebase: `git push --force-with-lease`, ніколи не `--force` у спільні гілки."
+  - "Повідомлення: `feat: …`, `fix: …` у наказовому способі."
+cards:
+  - q: Що таке гілка в Git?
+    a: Рухомий покажчик на коміт; новий коміт у гілці зсуває покажчик.
+  - q: Чим rebase відрізняється від merge?
+    a: rebase переносить ваші коміти поверх нової бази (лінійна історія); merge додає коміт злиття, не переписуючи історію.
+  - q: Чому --force-with-lease безпечніший за --force?
+    a: Він відмовляє, якщо у віддаленій гілці зʼявились коміти, яких ви не бачили.
+  - q: Що робить git add -p?
+    a: Дозволяє додати в індекс лише вибрані фрагменти змін.
+  - q: Як скасувати останній коміт, зберігши зміни у файлах?
+    a: git reset --soft HEAD~1 (зміни лишаються в індексі).
+  - q: Що робить git fetch на відміну від git pull?
+    a: fetch лише завантажує нові коміти, не змінюючи ваші гілки; pull ще й зливає їх.
+tasks:
+  - id: git-zones
+    order: 1
+    type: order
+    title: Шлях зміни
+    difficulty: 1
+    required: true
+    prompt: Розставте етапи, через які проходить зміна у файлі, доки не потрапить на сервер.
+    items:
+      - Редагування файлу в робочій теці
+      - git add — зміна в індексі
+      - git commit — зміна в локальній історії
+      - git push — зміна у віддаленому репозиторії
+  - id: git-branch-quiz
+    order: 2
+    type: quiz
+    title: Що таке гілка
+    difficulty: 1
+    prompt: Що фізично створює `git branch feature`?
+    options: ["Копію всіх файлів проєкту", "Новий покажчик на поточний коміт", "Новий репозиторій", "Порожній коміт"]
+    answer: [1]
+  - id: git-start-feature
+    variants: [{"feature/login":"feature/signup"},{"feature/login":"feature/profile-page"}]
+    order: 3
+    type: code
+    language: shell
+    title: Почати нову задачу
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть команди (по одній на рядок): перейти на `main`, підтягнути свіжі зміни, створити й перейти на гілку `feature/login`.
+    starter: |
+      # ваші команди
+    solution: |
+      git switch main
+      git pull
+      git switch -c feature/login
+    tests: |
+      import { commands } from 'learn:shell';
+
+      const cmds = commands();
+      const idx = (pred: (c: any) => boolean) => cmds.findIndex(pred);
+      const toMain = idx((c) => c.program === 'git' && ['switch', 'checkout'].includes(c.positional[0]) && c.positional[1] === 'main');
+      const pull = idx((c) => c.program === 'git' && c.positional[0] === 'pull');
+      const branch = idx(
+        (c) =>
+          c.program === 'git' &&
+          ((c.positional[0] === 'switch' && (c.has('-c') || c.has('--create'))) || (c.positional[0] === 'checkout' && c.has('-b'))) &&
+          [c.flag('-c'), c.flag('--create'), ...c.positional].includes('feature/login'),
+      );
+
+      test('перехід на main', () => expect(toMain).toBeGreaterThanOrEqual(0));
+      test('git pull після переходу на main', () => expect(pull).toBeGreaterThan(toMain));
+      test('створено гілку feature/login після pull', () => {
+        expect(branch).toBeGreaterThanOrEqual(0);
+        expect(branch).toBeGreaterThan(pull);
+      });
+  - id: git-commit
+    variants: [{"src/login.tsx":"src/signup.tsx","форма входу":"форма реєстрації"},{"src/login.tsx":"src/profile.tsx","форма входу":"сторінка профілю"}]
+    order: 4
+    type: code
+    language: shell
+    title: Коміт за Conventional Commits
+    difficulty: 2
+    prompt: |
+      Додайте до індексу файл `src/login.tsx` і зробіть коміт з повідомленням у стилі Conventional Commits про нову функцію: тип `feat`, текст будь-який.
+    starter: |
+      git add .
+      git commit
+    solution: |
+      git add src/login.tsx
+      git commit -m "feat: форма входу"
+    tests: |
+      import { commands, find } from 'learn:shell';
+
+      const cmds = commands();
+      test('додано саме src/login.tsx', () => {
+        const add = find(cmds, 'git', 'add');
+        expect(add?.positional).toContain('src/login.tsx');
+      });
+      test('коміт з повідомленням feat: …', () => {
+        const commit = find(cmds, 'git', 'commit');
+        expect(commit?.flag('-m') ?? commit?.flag('--message')).toMatch(/^feat(\([\w-]+\))?: .+/);
+      });
+  - id: git-rebase-quiz
+    order: 5
+    type: quiz
+    title: Коли не можна rebase
+    difficulty: 3
+    prompt: У якій ситуації rebase шкідливий?
+    options:
+      - Ваша локальна гілка, яку ніхто не бачив
+      - Гілка main, з якої вже зробили гілки колеги
+      - Гілка з одним комітом
+      - Гілка перед відкриттям PR
+    answer: [1]
+    explanation: Rebase переписує хеші комітів; якщо ці коміти вже є в інших, історії розійдуться.
+  - id: git-update-branch
+    variants: [{"origin/main":"origin/develop"},{"origin/main":"upstream/main","git fetch origin":"git fetch upstream"}]
+    order: 6
+    type: code
+    language: shell
+    title: Оновити гілку від main
+    difficulty: 3
+    required: true
+    prompt: |
+      Ваша гілка `feature/login` уже на сервері, а в `main` зʼявились нові коміти. Підтягніть їх, перенесіть свої коміти поверх `origin/main` і безпечно оновіть віддалену гілку.
+    starter: |
+      git pull origin main
+      git push --force
+    solution: |
+      git fetch origin
+      git rebase origin/main
+      git push --force-with-lease
+    tests: |
+      import { commands, find } from 'learn:shell';
+
+      const cmds = commands();
+      test('спершу fetch', () => expect(find(cmds, 'git', 'fetch')).toBeDefined());
+      test('rebase на origin/main', () => expect(find(cmds, 'git', 'rebase', 'origin/main')).toBeDefined());
+      test('push з --force-with-lease, без --force', () => {
+        const push = find(cmds, 'git', 'push');
+        expect(push?.has('--force-with-lease')).toBe(true);
+        expect(push?.has('--force') || push?.has('-f')).toBe(false);
+      });
+  - id: git-undo
+    order: 7
+    type: quiz
+    title: Скасувати останній коміт
+    difficulty: 3
+    prompt: Ви закомітили не той файл, коміт ще не запушений. Як скасувати коміт, але залишити зміни у файлах?
+    options: ["git reset --hard HEAD~1", "git reset --soft HEAD~1", "git revert HEAD", "git checkout HEAD~1"]
+    answer: [1]
+    explanation: --soft зберігає зміни в індексі; --hard їх видаляє; revert створює новий коміт (для вже опублікованої історії).
+  - id: git-feature-flow
+    order: 8
+    type: order
+    title: Від задачі до злиття
+    difficulty: 4
+    prompt: Розставте кроки типового процесу через pull request.
+    items:
+      - Створити гілку від свіжого main
+      - Зробити зміни і коміти
+      - Оновити гілку від main і прогнати тести
+      - Запушити гілку і відкрити PR
+      - Пройти ревʼю і CI
+      - Злити PR у main
+  - id: git-ignore
+    variants: [{".env":".env.local"},{".env":"secrets.json"}]
+    order: 9
+    type: code
+    language: shell
+    title: Прибрати .env з репозиторію
+    difficulty: 4
+    prompt: |
+      Файл `.env` випадково потрапив у репозиторій. Додайте його в `.gitignore` (командою `echo .env >> .gitignore`), приберіть з індексу, **не видаляючи з диска**, і закомітьте з повідомленням типу `chore`.
+    starter: |
+      rm .env
+    solution: |
+      echo .env >> .gitignore
+      git rm --cached .env
+      git add .gitignore
+      git commit -m "chore: не зберігати .env у репозиторії"
+    tests: |
+      import { commands, find } from 'learn:shell';
+
+      const cmds = commands();
+      test('.env додано в .gitignore', () => {
+        expect(cmds.some((c) => c.program === 'echo' && c.raw.includes('.env') && c.raw.includes('>> .gitignore'))).toBe(true);
+      });
+      test('git rm --cached .env (файл лишається на диску)', () => {
+        const rm = find(cmds, 'git', 'rm');
+        expect(rm?.has('--cached')).toBe(true);
+        expect(rm?.positional).toContain('.env');
+        expect(cmds.some((c) => c.program === 'rm')).toBe(false);
+      });
+      test('коміт chore: …', () => {
+        expect(find(cmds, 'git', 'commit')?.flag('-m')).toMatch(/^chore(\([\w-]+\))?: /);
+      });
+  - id: git-in-project
+    order: 10
+    type: open
+    title: Налаштувати репозиторій проєкту
+    difficulty: 4
+    prompt: Перевірте налаштування репозиторію свого проєкту.
+    checklist:
+      - .gitignore містить node_modules, .env і артефакти збірки
+      - Гілка main захищена, зміни лише через PR
+      - Домовились про формат повідомлень комітів

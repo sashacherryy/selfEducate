@@ -1,0 +1,515 @@
+id: drizzle-basics
+title: "Drizzle ORM: основи"
+level: junior
+area: database
+summary: Схема на pgTable, типи $inferSelect/$inferInsert, select/insert/update/delete, динамічні фільтри, агрегації й транзакції — з PostgreSQL у браузері.
+prerequisites: [sql-select, ts-basics]
+tags: [drizzle, postgresql]
+estimatedHours: 3
+cheatsheet:
+  - "`pgTable('name', { col: integer().primaryKey().generatedAlwaysAsIdentity() })`."
+  - "Назва колонки в БД — аргумент: `boolean('is_active')`."
+  - "`typeof table.$inferSelect` / `$inferInsert` — типи рядків."
+  - "Умови: `eq`, `lt`, `gte`, `ilike`, `and(...)`, `or(...)`."
+  - "`.returning()` після insert/update/delete."
+  - "``sql`${table.col} + ${n}` `` — вираз з параметрами."
+  - "`db.transaction(async (tx) => ...)` — throw відкочує."
+cards:
+  - q: Як вказати, що поле isActive зберігається в колонці is_active?
+    a: boolean('is_active') — рядок-аргумент задає назву колонки в базі.
+  - q: Чим $inferSelect відрізняється від $inferInsert?
+    a: $inferSelect — повний рядок з бази; $inferInsert — обʼєкт для вставки, де поля з default чи identity необовʼязкові.
+  - q: Як зібрати фільтр з необовʼязкових умов?
+    a: Скласти масив умов і передати and(...conditions); undefined-умови Drizzle пропускає.
+  - q: Чому sql.raw небезпечний з даними користувача?
+    a: Він вставляє текст у запит без параметризації, що відкриває SQL-ін'єкцію.
+  - q: Як відкотити транзакцію в Drizzle?
+    a: Кинути помилку всередині db.transaction або викликати tx.rollback().
+  - q: Як побачити SQL, який згенерує Drizzle?
+    a: Викликати .toSQL() на запиті — поверне текст SQL і параметри.
+tasks:
+  - id: dz-what-quiz
+    order: 1
+    type: quiz
+    title: Що виконає Drizzle
+    difficulty: 1
+    required: true
+    prompt: "Що відправить у базу `db.select().from(users).where(eq(users.email, input))`?"
+    options:
+      - "SELECT ... WHERE email = 'значення' (рядок вставлено в текст)"
+      - "SELECT ... WHERE email = $1 і окремо параметр [input]"
+      - Кілька запитів, по одному на колонку
+      - Нічого, доки не викликати .execute(true)
+    answer: [1]
+  - id: dz-workflow
+    order: 2
+    type: order
+    title: Від схеми до запиту
+    difficulty: 1
+    prompt: Розставте кроки роботи з Drizzle у проєкті.
+    items:
+      - Описати таблицю через pgTable у schema.ts
+      - Згенерувати міграцію (drizzle-kit generate)
+      - Переглянути SQL міграції і закомітити
+      - Застосувати міграцію до бази (migrate)
+      - Писати типізовані запити через db
+  - id: dz-schema
+    variants: [{"products":"goods"},{"products":"catalog_items"}]
+    order: 3
+    type: code
+    language: ts
+    title: Схема таблиці
+    difficulty: 2
+    required: true
+    prompt: |
+      Опишіть `products` так, щоб вона відповідала таблиці в базі:
+      `id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, price int NOT NULL,
+      is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now()`.
+      У TypeScript поля мають називатися `id`, `name`, `price`, `isActive`, `createdAt`.
+    starter: |
+      import { boolean, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer(),
+        name: text(),
+        price: integer(),
+        isActive: boolean(),
+      });
+    solution: |
+      import { boolean, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        price: integer().notNull(),
+        isActive: boolean('is_active').notNull().default(true),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+      });
+    tests: |
+      import { PGlite } from '@electric-sql/pglite';
+      import { drizzle } from 'drizzle-orm/pglite';
+      import { getTableConfig } from 'drizzle-orm/pg-core';
+      import { products } from './solution';
+
+      test('колонки та обмеження', () => {
+        const cols = Object.fromEntries(getTableConfig(products).columns.map((c) => [c.name, c]));
+        expect(Object.keys(cols).sort()).toEqual(['created_at', 'id', 'is_active', 'name', 'price']);
+        expect(cols.id!.primary).toBe(true);
+        for (const name of ['name', 'price', 'is_active', 'created_at']) expect(cols[name]!.notNull).toBe(true);
+        expect(cols.is_active!.hasDefault).toBe(true);
+        expect(cols.created_at!.hasDefault).toBe(true);
+      });
+      test('вставка через Drizzle у справжню таблицю', async () => {
+        const client = await PGlite.create();
+        await client.exec(`CREATE TABLE products (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, price int NOT NULL,
+          is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now())`);
+        const db = drizzle({ client });
+        const [row] = await db.insert(products).values({ name: 'Sencha', price: 180 }).returning();
+        expect(row).toMatchObject({ id: 1, name: 'Sencha', price: 180, isActive: true });
+        expect(row!.createdAt).toBeInstanceOf(Date);
+      });
+  - id: dz-select
+    variants: [{"cheapTeas":"affordableTeas","products":"goods"},{"cheapTeas":"budgetTeas","products":"items"}]
+    order: 4
+    type: code
+    language: ts
+    title: Вибірка з умовами
+    difficulty: 2
+    prompt: |
+      Напишіть `cheapTeas(db)`: `id`, `name`, `price` чаїв (`category = 'tea'`) дешевших за 300, за зростанням ціни.
+      Використайте `select({...})`, `and`, `eq`, `lt`, `asc`.
+    starter: |
+      import { and, asc, eq, lt } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+
+      export async function cheapTeas(db: any) {
+        return db.select().from(products);
+      }
+    solution: |
+      import { and, asc, eq, lt } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+
+      export async function cheapTeas(db: any) {
+        return db
+          .select({ id: products.id, name: products.name, price: products.price })
+          .from(products)
+          .where(and(eq(products.category, 'tea'), lt(products.price, 300)))
+          .orderBy(asc(products.price));
+      }
+    tests: &dzshop |
+      import { PGlite } from '@electric-sql/pglite';
+      import { sql } from 'drizzle-orm';
+      import { drizzle } from 'drizzle-orm/pglite';
+      import * as solution from './solution';
+
+      const s: any = solution;
+      let db: any;
+      beforeAll(async () => {
+        const client = await PGlite.create();
+        await client.exec(`
+          CREATE TABLE products (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, category text NOT NULL,
+            price int NOT NULL, stock int NOT NULL DEFAULT 0);
+          CREATE TABLE orders (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, product_id int NOT NULL REFERENCES products, qty int NOT NULL CHECK (qty > 0));
+          INSERT INTO products (name, category, price, stock) VALUES
+            ('Sencha', 'tea', 180, 12), ('Assam', 'tea', 150, 3), ('Oolong', 'tea', 320, 0), ('Ethiopia', 'coffee', 420, 8),
+            ('Colombia', 'coffee', 390, 2), ('French press', 'gear', 650, 5), ('Chemex', 'gear', 1200, 1), ('Matcha', 'tea', 540, 7);
+        `);
+        db = drizzle({ client });
+      });
+
+      if (s.cheapTeas) {
+        test('дешеві чаї', async () => {
+          expect(await s.cheapTeas(db)).toEqual([
+            { id: 2, name: 'Assam', price: 150 },
+            { id: 1, name: 'Sencha', price: 180 },
+          ]);
+        });
+      }
+
+      if (s.createProduct) {
+        test('створення повертає рядок з id і значеннями за замовчуванням', async () => {
+          expect(await s.createProduct(db, { name: 'Puer', category: 'tea', price: 600 })).toEqual({
+            id: 9, name: 'Puer', category: 'tea', price: 600, stock: 0,
+          });
+        });
+        test('restock збільшує залишок у базі', async () => {
+          expect(await s.restock(db, 2, 5)).toEqual({ id: 2, stock: 8 });
+          expect(await s.restock(db, 2, 1)).toEqual({ id: 2, stock: 9 });
+        });
+        test('видаляє товари без залишку', async () => {
+          expect(await s.removeOutOfStock(db)).toEqual([3, 9]);
+          const left = await db.select().from(s.products);
+          expect(left).toHaveLength(7);
+        });
+      }
+
+      if (s.searchProducts) {
+        const names = async (f: object) => (await s.searchProducts(db, f)).map((p: { name: string }) => p.name);
+        test('без фільтрів — усе за ціною', async () => {
+          expect(await names({})).toEqual(['Assam', 'Sencha', 'Oolong', 'Colombia', 'Ethiopia', 'Matcha', 'French press', 'Chemex']);
+        });
+        test('пошук без урахування регістру', async () => {
+          expect(await names({ q: 'CH' })).toEqual(['Sencha', 'Matcha', 'French press', 'Chemex']);
+        });
+        test('категорія і межі ціни', async () => {
+          expect(await names({ category: 'tea', maxPrice: 200 })).toEqual(['Assam', 'Sencha']);
+          expect(await names({ minPrice: 400, maxPrice: 700 })).toEqual(['Ethiopia', 'Matcha', 'French press']);
+        });
+        test('порожній рядок пошуку ігнорується', async () => {
+          expect(await names({ q: '', category: 'gear' })).toEqual(['French press', 'Chemex']);
+        });
+      }
+
+      if (s.statsByCategory) {
+        test('статистика за категоріями', async () => {
+          expect(await s.statsByCategory(db)).toEqual([
+            { category: 'coffee', count: 2, avgPrice: 405 },
+            { category: 'gear', count: 2, avgPrice: 925 },
+            { category: 'tea', count: 4, avgPrice: 298 },
+          ]);
+        });
+      }
+
+      if (s.placeOrder) {
+        const stockOf = async (id: number) => (await db.select().from(s.products).where(s.eqId(id)))[0].stock;
+        test('успішне замовлення', async () => {
+          const r = await s.placeOrder(db, 2, 2);
+          expect(r).toEqual({ orderId: 1, stockLeft: 1 });
+        });
+        test('недостатньо товару — помилка і без змін', async () => {
+          await expect(s.placeOrder(db, 2, 2)).rejects.toThrow('Not enough stock');
+          expect(await stockOf(2)).toBe(1);
+        });
+        test('помилка посередині відкочує все', async () => {
+          await expect(s.placeOrder(db, 1, -5)).rejects.toThrow();
+          expect(await stockOf(1)).toBe(12);
+          expect((await db.execute(sql`SELECT count(*)::int AS n FROM orders`)).rows[0].n).toBe(1);
+        });
+      }
+  - id: dz-crud
+    variants: [{"products":"goods","createProduct":"addGood"},{"products":"items","removeOutOfStock":"deleteSoldOut"}]
+    order: 5
+    type: code
+    language: ts
+    title: Insert, update, delete
+    difficulty: 2
+    required: true
+    prompt: |
+      Реалізуйте, використовуючи `.returning()`:
+      - `createProduct(db, input)` — вставляє і повертає створений рядок;
+      - `restock(db, id, qty)` — атомарно збільшує `stock` на `qty` (через ``sql`${products.stock} + ${qty}` ``) і повертає `{ id, stock }`;
+      - `removeOutOfStock(db)` — видаляє товари з `stock = 0` і повертає масив їхніх `id` за зростанням.
+    starter: |
+      import { eq, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+      export type NewProduct = typeof products.$inferInsert;
+
+      export async function createProduct(db: any, input: NewProduct) {
+        await db.insert(products).values(input);
+        return input;
+      }
+
+      export async function restock(db: any, id: number, qty: number) {
+        const [current] = await db.select().from(products).where(eq(products.id, id));
+        return { id, stock: current.stock + qty };
+      }
+
+      export async function removeOutOfStock(db: any): Promise<number[]> {
+        return [];
+      }
+    solution: |
+      import { eq, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+      export type NewProduct = typeof products.$inferInsert;
+
+      export async function createProduct(db: any, input: NewProduct) {
+        const [row] = await db.insert(products).values(input).returning();
+        return row;
+      }
+
+      export async function restock(db: any, id: number, qty: number) {
+        const [row] = await db
+          .update(products)
+          .set({ stock: sql`${products.stock} + ${qty}` })
+          .where(eq(products.id, id))
+          .returning({ id: products.id, stock: products.stock });
+        return row;
+      }
+
+      export async function removeOutOfStock(db: any): Promise<number[]> {
+        const rows = await db.delete(products).where(eq(products.stock, 0)).returning({ id: products.id });
+        return rows.map((r: { id: number }) => r.id).sort((a: number, b: number) => a - b);
+      }
+    tests: *dzshop
+  - id: dz-injection-quiz
+    order: 6
+    type: quiz
+    title: Безпечний сирий SQL
+    difficulty: 3
+    prompt: "Потрібен фільтр за довільним виразом, `term` приходить від користувача. Який варіант безпечний?"
+    options:
+      - "sql.raw(`name ILIKE '%${term}%'`)"
+      - "sql`${products.name} ILIKE ${'%' + term + '%'}`"
+      - "sql.raw('name ILIKE ' + JSON.stringify(term))"
+      - Усі однаково безпечні, Drizzle екранує все
+    answer: [1]
+    explanation: Значення в шаблоні sql`` стає параметром запиту. sql.raw вставляє текст як є.
+  - id: dz-dynamic-filters
+    variants: [{"searchProducts":"findProducts"},{"searchProducts":"filterProducts","products":"goods"}]
+    order: 7
+    type: code
+    language: ts
+    title: Динамічні фільтри
+    difficulty: 3
+    prompt: |
+      `searchProducts(db, { q?, category?, minPrice?, maxPrice? })` повертає товари (усі поля) за зростанням ціни.
+      Кожен фільтр застосовується, лише якщо переданий; `q` — пошук у назві без урахування регістру (`ilike`), порожній рядок ігнорується.
+      Зберіть масив умов і передайте в `and(...)`.
+    starter: |
+      import { and, asc, eq, gte, ilike, lte, type SQL } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+
+      type Filters = { q?: string; category?: string; minPrice?: number; maxPrice?: number };
+
+      export async function searchProducts(db: any, f: Filters) {
+        return db.select().from(products).where(eq(products.category, f.category ?? 'tea'));
+      }
+    solution: |
+      import { and, asc, eq, gte, ilike, lte, type SQL } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+
+      type Filters = { q?: string; category?: string; minPrice?: number; maxPrice?: number };
+
+      export async function searchProducts(db: any, f: Filters) {
+        const conditions: SQL[] = [];
+        if (f.q) conditions.push(ilike(products.name, `%${f.q}%`));
+        if (f.category) conditions.push(eq(products.category, f.category));
+        if (f.minPrice !== undefined) conditions.push(gte(products.price, f.minPrice));
+        if (f.maxPrice !== undefined) conditions.push(lte(products.price, f.maxPrice));
+        return db
+          .select()
+          .from(products)
+          .where(and(...conditions))
+          .orderBy(asc(products.price));
+      }
+    tests: *dzshop
+  - id: dz-aggregate
+    variants: [{"statsByCategory":"categoryStats"},{"statsByCategory":"summaryByCategory","products":"goods"}]
+    order: 8
+    type: code
+    language: ts
+    title: Агрегації
+    difficulty: 3
+    prompt: |
+      `statsByCategory(db)` → `[{ category, count, avgPrice }]` за алфавітом категорій.
+      `count` — через `count()` з drizzle-orm; `avgPrice` — округлене середнє **числом** (``sql<number>`round(avg(...))`.mapWith(Number)``).
+    starter: |
+      import { asc, count, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+
+      export async function statsByCategory(db: any) {
+        const rows = await db.select().from(products);
+        return rows.map((p: any) => ({ category: p.category, count: 1, avgPrice: p.price }));
+      }
+    solution: |
+      import { asc, count, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+
+      export async function statsByCategory(db: any) {
+        return db
+          .select({
+            category: products.category,
+            count: count(),
+            avgPrice: sql<number>`round(avg(${products.price}))`.mapWith(Number),
+          })
+          .from(products)
+          .groupBy(products.category)
+          .orderBy(asc(products.category));
+      }
+    tests: *dzshop
+  - id: dz-transaction
+    variants: [{"placeOrder":"checkout"},{"placeOrder":"createOrder","products":"goods"}]
+    order: 9
+    type: code
+    language: ts
+    title: Замовлення в транзакції
+    difficulty: 4
+    required: true
+    prompt: |
+      `placeOrder(db, productId, qty)` в одній транзакції:
+      1. умовно списує залишок (`stock >= qty`) через `update ... returning`; якщо рядок не оновився — `throw new Error('Not enough stock')`;
+      2. вставляє замовлення в `orders` (CHECK у базі не пустить `qty <= 0`);
+      3. повертає `{ orderId, stockLeft }`.
+      Будь-яка помилка має відкотити **обидві** зміни. Також експортуйте `eqId(id)` — умову `eq(products.id, id)` (її використовують тести).
+    starter: |
+      import { and, eq, gte, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        productId: integer('product_id').notNull(),
+        qty: integer().notNull(),
+      });
+      export const eqId = (id: number) => eq(products.id, id);
+
+      export async function placeOrder(db: any, productId: number, qty: number) {
+        const [p] = await db
+          .update(products)
+          .set({ stock: sql`${products.stock} - ${qty}` })
+          .where(eq(products.id, productId))
+          .returning({ stock: products.stock });
+        const [o] = await db.insert(orders).values({ productId, qty }).returning({ id: orders.id });
+        return { orderId: o.id, stockLeft: p.stock };
+      }
+    solution: |
+      import { and, eq, gte, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const products = pgTable('products', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        name: text().notNull(),
+        category: text().notNull(),
+        price: integer().notNull(),
+        stock: integer().notNull().default(0),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey().generatedAlwaysAsIdentity(),
+        productId: integer('product_id').notNull(),
+        qty: integer().notNull(),
+      });
+      export const eqId = (id: number) => eq(products.id, id);
+
+      export async function placeOrder(db: any, productId: number, qty: number) {
+        return db.transaction(async (tx: any) => {
+          const [p] = await tx
+            .update(products)
+            .set({ stock: sql`${products.stock} - ${qty}` })
+            .where(and(eq(products.id, productId), gte(products.stock, qty)))
+            .returning({ stock: products.stock });
+          if (!p) throw new Error('Not enough stock');
+          const [o] = await tx.insert(orders).values({ productId, qty }).returning({ id: orders.id });
+          return { orderId: o.id, stockLeft: p.stock };
+        });
+      }
+    tests: *dzshop
+  - id: dz-in-project
+    order: 10
+    type: open
+    title: Drizzle у своєму проєкті
+    difficulty: 4
+    prompt: Застосуйте Drizzle у своєму або навчальному проєкті.
+    checklist:
+      - Схема в одному файлі, міграції згенеровані drizzle-kit і переглянуті
+      - DTO-типи виведені з $inferSelect / $inferInsert
+      - Операції з кількома таблицями виконуються в db.transaction

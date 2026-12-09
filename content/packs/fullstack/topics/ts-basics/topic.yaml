@@ -1,0 +1,265 @@
+id: ts-basics
+title: TypeScript з нуля
+level: intern
+area: fundamentals
+summary: Типи обʼєктів, обʼєднання, звуження, дискриміновані обʼєднання та перші дженерики.
+prerequisites: [js-essentials]
+tags: [typescript]
+estimatedHours: 3
+cheatsheet:
+  - "Типи зникають після компіляції: це перевірка, а не рантайм."
+  - "Обʼєднання літералів (`'a' | 'b'`) замість довільних рядків."
+  - "Звуження: `typeof`, `in`, `instanceof`, порівняння з літералом."
+  - "Дискриміноване обʼєднання: спільне поле `type`/`ok` розрізняє варіанти."
+  - "`unknown` для зовнішніх даних, `any` — лише як тимчасовий виняток."
+  - "`strict: true` у tsconfig обовʼязково."
+cards:
+  - q: Чим unknown відрізняється від any?
+    a: unknown не можна використати без перевірки типу; any вимикає перевірки взагалі.
+  - q: Що таке дискриміноване обʼєднання?
+    a: Обʼєднання обʼєктних типів зі спільним полем-літералом, за яким TypeScript звужує тип у гілках.
+  - q: Що робить type narrowing?
+    a: Уточнює тип змінної в гілці коду після перевірки (typeof, in, instanceof, порівняння).
+  - q: Чи існують типи TypeScript під час виконання?
+    a: Ні, вони стираються при компіляції; для рантайм-перевірок потрібна валідація (наприклад, zod).
+  - q: Для чого дженерик у function first<T>(items T[]) T?
+    a: Щоб звʼязати тип результату з типом вхідного масиву.
+tasks:
+  - id: ts-erased
+    order: 1
+    type: quiz
+    title: Що лишається після компіляції
+    difficulty: 1
+    required: true
+    prompt: Що відбувається з інтерфейсами TypeScript після компіляції в JavaScript?
+    options: ["Стають класами", "Повністю зникають", "Перетворюються на JSDoc", "Перевіряються під час виконання"]
+    answer: [1]
+  - id: ts-union-quiz
+    order: 2
+    type: quiz
+    title: Обʼєднання літералів
+    difficulty: 1
+    prompt: "`type Status = 'idle' | 'loading' | 'done'`. Які присвоєння компілюються? (кілька відповідей)"
+    options: ["const s: Status = 'idle'", "const s: Status = 'error'", "const s: Status = 'done'", "const s: Status = ''"]
+    answer: [0, 2]
+  - id: ts-format-user
+    variants: [{"formatUser":"userLabel"},{"formatUser":"describeUser"}]
+    order: 3
+    type: code
+    language: ts
+    title: Інтерфейс і опційне поле
+    difficulty: 2
+    required: true
+    prompt: |
+      Опишіть `interface User { id: number; name: string; email?: string }` і функцію `formatUser(user: User): string`.
+      Результат: `"#1 Ann <ann@x.io>"`, а без email — `"#1 Ann"`.
+    starter: |
+      export interface User {
+        id: number;
+      }
+
+      export function formatUser(user: User): string {
+        return '';
+      }
+    solution: |
+      export interface User {
+        id: number;
+        name: string;
+        email?: string;
+      }
+
+      export function formatUser(user: User): string {
+        const base = `#${user.id} ${user.name}`;
+        return user.email ? `${base} <${user.email}>` : base;
+      }
+    tests: |
+      import { formatUser } from './solution';
+
+      test('з email', () => {
+        expect(formatUser({ id: 1, name: 'Ann', email: 'ann@x.io' })).toBe('#1 Ann <ann@x.io>');
+      });
+      test('без email', () => {
+        expect(formatUser({ id: 7, name: 'Bob' })).toBe('#7 Bob');
+      });
+  - id: ts-narrowing
+    variants: [{"describeValue":"labelOf"},{"describeValue":"kindOf"}]
+    order: 4
+    type: code
+    language: ts
+    title: Звуження типу
+    difficulty: 2
+    prompt: |
+      Напишіть `describeValue(value: string | number | null | string[]): string`:
+      - `null` → `"порожньо"`;
+      - рядок → рядок у верхньому регістрі;
+      - число → число з двома знаками після коми (`toFixed(2)`);
+      - масив → елементи через кому.
+    starter: |
+      export function describeValue(value: string | number | null | string[]): string {
+        return String(value);
+      }
+    solution: |
+      export function describeValue(value: string | number | null | string[]): string {
+        if (value === null) return 'порожньо';
+        if (typeof value === 'string') return value.toUpperCase();
+        if (typeof value === 'number') return value.toFixed(2);
+        return value.join(', ');
+      }
+    tests: |
+      import { describeValue } from './solution';
+
+      test('null', () => expect(describeValue(null)).toBe('порожньо'));
+      test('рядок', () => expect(describeValue('ok')).toBe('OK'));
+      test('число', () => expect(describeValue(3.14159)).toBe('3.14'));
+      test('масив', () => expect(describeValue(['a', 'b'])).toBe('a, b'));
+  - id: ts-result-union
+    variants: [{"render":"renderState","RequestState":"LoadState"},{"render":"show","RequestState":"FetchState"}]
+    order: 5
+    type: code
+    language: ts
+    title: Стан запиту як дискриміноване обʼєднання
+    difficulty: 3
+    required: true
+    prompt: |
+      Опишіть тип `RequestState<T>` з варіантами `{ status: 'idle' }`, `{ status: 'loading' }`, `{ status: 'success'; data: T }`, `{ status: 'error'; error: string }`.
+      Напишіть `render(state: RequestState<string[]>): string`:
+      `idle` → `"Натисніть «Завантажити»"`, `loading` → `"Завантаження…"`, `success` → кількість елементів `"Знайдено: 3"`, `error` → `"Помилка: <текст>"`.
+    starter: |
+      export type RequestState<T> = { status: string; data?: T; error?: string };
+
+      export function render(state: RequestState<string[]>): string {
+        return '';
+      }
+    solution: |
+      export type RequestState<T> =
+        | { status: 'idle' }
+        | { status: 'loading' }
+        | { status: 'success'; data: T }
+        | { status: 'error'; error: string };
+
+      export function render(state: RequestState<string[]>): string {
+        switch (state.status) {
+          case 'idle':
+            return 'Натисніть «Завантажити»';
+          case 'loading':
+            return 'Завантаження…';
+          case 'success':
+            return `Знайдено: ${state.data.length}`;
+          case 'error':
+            return `Помилка: ${state.error}`;
+        }
+      }
+    tests: |
+      import { render } from './solution';
+
+      test('idle', () => expect(render({ status: 'idle' })).toBe('Натисніть «Завантажити»'));
+      test('loading', () => expect(render({ status: 'loading' })).toBe('Завантаження…'));
+      test('success', () => expect(render({ status: 'success', data: ['a', 'b', 'c'] })).toBe('Знайдено: 3'));
+      test('error', () => expect(render({ status: 'error', error: 'timeout' })).toBe('Помилка: timeout'));
+  - id: ts-narrow-order
+    order: 6
+    type: order
+    title: Безпечна робота з даними API
+    difficulty: 3
+    prompt: Розставте кроки обробки відповіді від стороннього API в TypeScript.
+    items:
+      - Отримати тіло як unknown (response.json())
+      - Перевірити форму даних схемою (наприклад, zod)
+      - Отримати значення вже з точним типом
+      - Використати дані в бізнес-логіці
+  - id: ts-parse-unknown
+    variants: [{"isUser":"looksLikeUser"},{"isUser":"isValidUser"}]
+    order: 7
+    type: code
+    language: ts
+    title: Валідація unknown без бібліотек
+    difficulty: 3
+    prompt: |
+      Напишіть type guard `isUser(value: unknown): value is { id: number; name: string }`.
+      Він повертає `true`, лише якщо це обʼєкт (не `null`) з числовим `id` і рядковим `name`.
+    starter: |
+      export function isUser(value: unknown): value is { id: number; name: string } {
+        return true;
+      }
+    solution: |
+      export function isUser(value: unknown): value is { id: number; name: string } {
+        return (
+          typeof value === 'object' &&
+          value !== null &&
+          typeof (value as Record<string, unknown>).id === 'number' &&
+          typeof (value as Record<string, unknown>).name === 'string'
+        );
+      }
+    tests: |
+      import { isUser } from './solution';
+
+      test('правильний обʼєкт', () => expect(isUser({ id: 1, name: 'Ann' })).toBe(true));
+      test('null і примітиви', () => {
+        expect(isUser(null)).toBe(false);
+        expect(isUser('Ann')).toBe(false);
+      });
+      test('неправильні типи полів', () => {
+        expect(isUser({ id: '1', name: 'Ann' })).toBe(false);
+        expect(isUser({ id: 1 })).toBe(false);
+      });
+  - id: ts-generic-group
+    variants: [{"groupBy":"groupItems"},{"groupBy":"bucketBy"}]
+    order: 8
+    type: code
+    language: ts
+    title: Дженерик groupBy
+    difficulty: 4
+    prompt: |
+      Напишіть `groupBy<T, K extends string>(items: T[], key: (item: T) => K): Record<K, T[]>`.
+      Порядок елементів у групах — як у вхідному масиві.
+    starter: |
+      export function groupBy<T, K extends string>(items: T[], key: (item: T) => K): Record<K, T[]> {
+        return {} as Record<K, T[]>;
+      }
+    solution: |
+      export function groupBy<T, K extends string>(items: T[], key: (item: T) => K): Record<K, T[]> {
+        const out = {} as Record<K, T[]>;
+        for (const item of items) {
+          const k = key(item);
+          (out[k] ??= []).push(item);
+        }
+        return out;
+      }
+    tests: |
+      import { groupBy } from './solution';
+
+      const users = [
+        { name: 'Ann', role: 'admin' },
+        { name: 'Bob', role: 'user' },
+        { name: 'Cid', role: 'user' },
+      ];
+      test('групує за ключем', () => {
+        expect(groupBy(users, (u) => u.role)).toEqual({
+          admin: [{ name: 'Ann', role: 'admin' }],
+          user: [{ name: 'Bob', role: 'user' }, { name: 'Cid', role: 'user' }],
+        });
+      });
+      test('порожній масив', () => expect(groupBy([], (x: string) => x)).toEqual({}));
+  - id: ts-exhaustive
+    order: 9
+    type: quiz
+    title: Вичерпна перевірка
+    difficulty: 4
+    prompt: "Навіщо в `default` гілці switch пишуть `const _exhaustive: never = state;`?"
+    options:
+      - Щоб прискорити виконання
+      - Щоб компілятор повідомив, якщо додали новий варіант обʼєднання, але не обробили його
+      - Щоб приховати помилку типів
+      - Це обовʼязковий синтаксис switch у TypeScript
+    answer: [1]
+    explanation: Якщо всі варіанти оброблено, у default тип звужується до never. Новий необроблений варіант ламає компіляцію.
+  - id: ts-in-project
+    order: 10
+    type: open
+    title: Посилити типи у своєму проєкті
+    difficulty: 4
+    prompt: Застосуйте прийоми з теми до реального коду.
+    checklist:
+      - Перевірив, що в tsconfig увімкнено strict
+      - Замінив хоча б один any на unknown з перевіркою або на точний тип
+      - Переписав стан, описаний кількома boolean, на дискриміноване обʼєднання

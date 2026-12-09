@@ -1,0 +1,497 @@
+id: nest-basics
+title: "NestJS: модулі й DI"
+level: junior
+area: backend
+summary: Модулі, контролери, провайдери, Dependency Injection, маршрути, параметри й HTTP-винятки.
+prerequisites: [ts-basics, http-rest]
+tags: [nestjs]
+estimatedHours: 3
+cheatsheet:
+  - "Модуль = межа фічі: `imports`, `controllers`, `providers`, `exports`."
+  - "Контролер тонкий: HTTP ↔ виклик сервісу."
+  - "DI: залежність у конструкторі, Nest створює singleton."
+  - "Між модулями: `exports` у постачальника + `imports` у споживача."
+  - "`NotFoundException` → 404, `BadRequestException` → 400, `ConflictException` → 409."
+  - "Кастомні провайдери: `useValue`, `useFactory` + `inject`, `@Inject(TOKEN)`."
+cards:
+  - q: Що потрібно, щоб сервіс з UsersModule інжектити в OrdersModule?
+    a: Додати UsersService в exports UsersModule і UsersModule в imports OrdersModule.
+  - q: Скільки екземплярів провайдера створює Nest за замовчуванням?
+    a: Один (singleton) на застосунок.
+  - q: Як інжектити провайдер, зареєстрований рядковим токеном?
+    a: Через @Inject('TOKEN') у параметрі конструктора.
+  - q: Що робить ParseIntPipe у @Param('id', ParseIntPipe)?
+    a: Перетворює рядок на число або повертає 400, якщо це не ціле число.
+  - q: Чому бізнес-логіку не пишуть у контролері?
+    a: Її складно тестувати і перевикористати; контролер має лише адаптувати HTTP до сервісу.
+  - q: Як Nest перетворює NotFoundException на відповідь?
+    a: Вбудований фільтр винятків повертає JSON { statusCode 404, message, error } зі статусом 404.
+tasks:
+  - id: nest-blocks
+    order: 1
+    type: quiz
+    title: Хто за що відповідає
+    difficulty: 1
+    required: true
+    prompt: Де має бути перевірка «email уже зайнятий» при реєстрації?
+    options: ["У контролері", "У сервісі", "У модулі", "У main.ts"]
+    answer: [1]
+  - id: nest-di-order
+    order: 2
+    type: order
+    title: Як Nest створює контролер
+    difficulty: 2
+    prompt: Розставте кроки, які виконує Nest при старті, щоб створити UsersController з UsersService у конструкторі.
+    items:
+      - Сканує модулі, починаючи з кореневого
+      - Знаходить UsersController у controllers модуля
+      - Читає типи параметрів конструктора з метаданих
+      - Знаходить або створює екземпляр UsersService серед providers
+      - Створює UsersController, передаючи сервіс
+  - id: nest-first-controller
+    variants: [{"TasksService":"TodosService","TasksController":"TodosController","TasksModule":"TodosModule"},{"TasksService":"NotesService","TasksController":"NotesController","TasksModule":"NotesModule"}]
+    order: 3
+    type: code
+    language: ts
+    title: Перший контролер і сервіс
+    difficulty: 2
+    required: true
+    prompt: |
+      Створіть `TasksService` (`@Injectable`) з масивом задач і методами `findAll()`, `findOne(id)` (кидає `NotFoundException`, якщо немає) та `create(title)`.
+      `TasksController` з префіксом `tasks`: `GET /tasks`, `GET /tasks/:id` (id через `ParseIntPipe`), `POST /tasks` (тіло `{ title }`, відповідь 201).
+      Обидва зареєструйте в `TasksModule`.
+    starter: |
+      import { Controller, Get, Injectable, Module } from '@nestjs/common';
+
+      @Injectable()
+      export class TasksService {
+        private tasks = [{ id: 1, title: 'Вивчити модулі' }];
+      }
+
+      @Controller('tasks')
+      export class TasksController {
+        @Get()
+        findAll() {
+          return [];
+        }
+      }
+
+      @Module({ controllers: [TasksController] })
+      export class TasksModule {}
+    solution: |
+      import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, ParseIntPipe, Post } from '@nestjs/common';
+
+      @Injectable()
+      export class TasksService {
+        private tasks = [{ id: 1, title: 'Вивчити модулі' }];
+
+        findAll() {
+          return this.tasks;
+        }
+
+        findOne(id: number) {
+          const task = this.tasks.find((t) => t.id === id);
+          if (!task) throw new NotFoundException(`Task ${id} not found`);
+          return task;
+        }
+
+        create(title: string) {
+          const task = { id: this.tasks.length + 1, title };
+          this.tasks.push(task);
+          return task;
+        }
+      }
+
+      @Controller('tasks')
+      export class TasksController {
+        constructor(private readonly tasks: TasksService) {}
+
+        @Get()
+        findAll() {
+          return this.tasks.findAll();
+        }
+
+        @Get(':id')
+        findOne(@Param('id', ParseIntPipe) id: number) {
+          return this.tasks.findOne(id);
+        }
+
+        @Post()
+        create(@Body() body: { title: string }) {
+          return this.tasks.create(body.title);
+        }
+      }
+
+      @Module({ controllers: [TasksController], providers: [TasksService] })
+      export class TasksModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { TasksModule } from './solution';
+
+      let app: any;
+      beforeAll(async () => {
+        const moduleRef = await Test.createTestingModule({ imports: [TasksModule] }).compile();
+        app = moduleRef.createNestApplication();
+        await app.init();
+      });
+
+      test('GET /tasks', async () => {
+        const res = await request(app.getHttpServer()).get('/tasks').expect(200);
+        expect(res.body).toEqual([{ id: 1, title: 'Вивчити модулі' }]);
+      });
+      test('POST /tasks → 201', async () => {
+        const res = await request(app.getHttpServer()).post('/tasks').send({ title: 'DI' }).expect(201);
+        expect(res.body).toEqual({ id: 2, title: 'DI' });
+      });
+      test('GET /tasks/2', async () => {
+        await request(app.getHttpServer()).get('/tasks/2').expect(200, { id: 2, title: 'DI' });
+      });
+      test('невідомий id → 404, не число → 400', async () => {
+        await request(app.getHttpServer()).get('/tasks/99').expect(404);
+        await request(app.getHttpServer()).get('/tasks/abc').expect(400);
+      });
+  - id: nest-exports-quiz
+    order: 4
+    type: quiz
+    title: Помилка DI
+    difficulty: 2
+    prompt: "«Nest can't resolve dependencies of OrdersService (?). Please make sure that the argument UsersService at index [0] is available in the OrdersModule context.» UsersService зареєстрований у UsersModule. Чого найімовірніше бракує? (кілька відповідей)"
+    options:
+      - UsersService у exports UsersModule
+      - UsersModule в imports OrdersModule
+      - UsersService у controllers
+      - "@Injectable() на OrdersController"
+    answer: [0, 1]
+  - id: nest-modules
+    variants: [{"OrdersService":"InvoicesService","OrdersModule":"InvoicesModule"},{"UsersService":"CustomersService","UsersModule":"CustomersModule"}]
+    order: 5
+    type: code
+    language: ts
+    title: Сервіс з іншого модуля
+    difficulty: 3
+    required: true
+    prompt: |
+      Є `UsersModule` з `UsersService` і `OrdersModule` з `OrdersService`, який має інжектити `UsersService`, щоб додати до замовлення імʼя покупця.
+      Налаштуйте модулі (exports/imports) і реалізуйте `OrdersService.describe(orderId)` → `"Замовлення #1 для Ann"`.
+      Корінь — `AppModule`, що імпортує обидва.
+    starter: |
+      import { Injectable, Module } from '@nestjs/common';
+
+      @Injectable()
+      export class UsersService {
+        private users = new Map([[1, 'Ann'], [2, 'Bob']]);
+        nameOf(id: number) {
+          return this.users.get(id) ?? 'невідомий';
+        }
+      }
+
+      @Module({ providers: [UsersService] })
+      export class UsersModule {}
+
+      @Injectable()
+      export class OrdersService {
+        private orders = new Map([[1, { userId: 1 }], [2, { userId: 2 }]]);
+        describe(orderId: number) {
+          return '';
+        }
+      }
+
+      @Module({ providers: [OrdersService] })
+      export class OrdersModule {}
+
+      @Module({ imports: [UsersModule, OrdersModule] })
+      export class AppModule {}
+    solution: |
+      import { Injectable, Module } from '@nestjs/common';
+
+      @Injectable()
+      export class UsersService {
+        private users = new Map([[1, 'Ann'], [2, 'Bob']]);
+        nameOf(id: number) {
+          return this.users.get(id) ?? 'невідомий';
+        }
+      }
+
+      @Module({ providers: [UsersService], exports: [UsersService] })
+      export class UsersModule {}
+
+      @Injectable()
+      export class OrdersService {
+        private orders = new Map([[1, { userId: 1 }], [2, { userId: 2 }]]);
+        constructor(private readonly users: UsersService) {}
+        describe(orderId: number) {
+          const order = this.orders.get(orderId);
+          return `Замовлення #${orderId} для ${order ? this.users.nameOf(order.userId) : 'невідомий'}`;
+        }
+      }
+
+      @Module({ imports: [UsersModule], providers: [OrdersService] })
+      export class OrdersModule {}
+
+      @Module({ imports: [UsersModule, OrdersModule] })
+      export class AppModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import { AppModule, OrdersModule, OrdersService } from './solution';
+
+      test('OrdersService отримує UsersService', async () => {
+        const app = await Test.createTestingModule({ imports: [AppModule] }).compile();
+        expect(app.get(OrdersService).describe(1)).toBe('Замовлення #1 для Ann');
+        expect(app.get(OrdersService).describe(2)).toBe('Замовлення #2 для Bob');
+      });
+      test('OrdersModule працює сам по собі (сам імпортує залежності)', async () => {
+        const app = await Test.createTestingModule({ imports: [OrdersModule] }).compile();
+        expect(app.get(OrdersService).describe(2)).toBe('Замовлення #2 для Bob');
+      });
+  - id: nest-custom-provider
+    variants: [{"APP_CONFIG":"APP_SETTINGS","GreetingService":"WelcomeService"},{"APP_CONFIG":"CONFIG","GreetingService":"HelloService"}]
+    order: 6
+    type: code
+    language: ts
+    title: Конфігурація через useFactory
+    difficulty: 3
+    prompt: |
+      Зареєструйте провайдер з токеном `APP_CONFIG` через `useFactory`, що отримує `ENV` (провайдер `{ provide: 'ENV', useValue: {...} }`) через `inject`
+      і повертає `{ port: Number(env.PORT ?? 3000), isProd: env.NODE_ENV === 'production' }`.
+      `GreetingService` інжектить конфіг через `@Inject(APP_CONFIG)` і має метод `banner()` → `"Сервер на порту 8080 (production)"` або `(development)`.
+      Модуль `ConfigDemoModule` збирає все.
+    starter: |
+      import { Inject, Injectable, Module } from '@nestjs/common';
+
+      export const APP_CONFIG = Symbol('APP_CONFIG');
+
+      @Injectable()
+      export class GreetingService {
+        banner() {
+          return '';
+        }
+      }
+
+      @Module({ providers: [{ provide: 'ENV', useValue: { PORT: '8080', NODE_ENV: 'production' } }, GreetingService] })
+      export class ConfigDemoModule {}
+    solution: |
+      import { Inject, Injectable, Module } from '@nestjs/common';
+
+      export const APP_CONFIG = Symbol('APP_CONFIG');
+      type AppConfig = { port: number; isProd: boolean };
+
+      @Injectable()
+      export class GreetingService {
+        constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
+        banner() {
+          return `Сервер на порту ${this.config.port} (${this.config.isProd ? 'production' : 'development'})`;
+        }
+      }
+
+      @Module({
+        providers: [
+          { provide: 'ENV', useValue: { PORT: '8080', NODE_ENV: 'production' } },
+          {
+            provide: APP_CONFIG,
+            useFactory: (env: Record<string, string | undefined>) => ({ port: Number(env.PORT ?? 3000), isProd: env.NODE_ENV === 'production' }),
+            inject: ['ENV'],
+          },
+          GreetingService,
+        ],
+      })
+      export class ConfigDemoModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import { APP_CONFIG, ConfigDemoModule, GreetingService } from './solution';
+
+      test('конфіг з фабрики', async () => {
+        const app = await Test.createTestingModule({ imports: [ConfigDemoModule] }).compile();
+        expect(app.get(APP_CONFIG)).toEqual({ port: 8080, isProd: true });
+        expect(app.get(GreetingService).banner()).toBe('Сервер на порту 8080 (production)');
+      });
+      test('інше оточення через overrideProvider', async () => {
+        const app = await Test.createTestingModule({ imports: [ConfigDemoModule] })
+          .overrideProvider('ENV')
+          .useValue({ NODE_ENV: 'development' })
+          .compile();
+        expect(app.get(GreetingService).banner()).toBe('Сервер на порту 3000 (development)');
+      });
+  - id: nest-exceptions
+    variants: [{"AccountsService":"WalletsService","AccountsController":"WalletsController","AccountsModule":"WalletsModule"},{"AccountsService":"BalancesService","AccountsController":"BalancesController","AccountsModule":"BalancesModule"}]
+    order: 7
+    type: code
+    language: ts
+    title: HTTP-винятки
+    difficulty: 3
+    prompt: |
+      `AccountsController` з маршрутом `POST /accounts/:id/withdraw` (тіло `{ amount }`) викликає `AccountsService.withdraw(id, amount)`:
+      - немає рахунку → `NotFoundException`;
+      - `amount` не додатне число → `BadRequestException('amount must be positive')`;
+      - коштів не вистачає → `ConflictException('insufficient funds')`;
+      - успіх → `{ id, balance }` зі статусом 200 (`@HttpCode(200)`, бо POST за замовчуванням 201).
+    starter: |
+      import { Body, Controller, Injectable, Module, Param, ParseIntPipe, Post } from '@nestjs/common';
+
+      @Injectable()
+      export class AccountsService {
+        private balances = new Map([[1, 100]]);
+        withdraw(id: number, amount: number) {
+          const balance = this.balances.get(id)! - amount;
+          this.balances.set(id, balance);
+          return { id, balance };
+        }
+      }
+
+      @Controller('accounts')
+      export class AccountsController {
+        constructor(private readonly accounts: AccountsService) {}
+
+        @Post(':id/withdraw')
+        withdraw(@Param('id', ParseIntPipe) id: number, @Body() body: { amount: number }) {
+          return this.accounts.withdraw(id, body.amount);
+        }
+      }
+
+      @Module({ controllers: [AccountsController], providers: [AccountsService] })
+      export class AccountsModule {}
+    solution: |
+      import { BadRequestException, Body, ConflictException, Controller, HttpCode, Injectable, Module, NotFoundException, Param, ParseIntPipe, Post } from '@nestjs/common';
+
+      @Injectable()
+      export class AccountsService {
+        private balances = new Map([[1, 100]]);
+        withdraw(id: number, amount: number) {
+          const current = this.balances.get(id);
+          if (current === undefined) throw new NotFoundException(`Account ${id} not found`);
+          if (typeof amount !== 'number' || !(amount > 0)) throw new BadRequestException('amount must be positive');
+          if (amount > current) throw new ConflictException('insufficient funds');
+          const balance = current - amount;
+          this.balances.set(id, balance);
+          return { id, balance };
+        }
+      }
+
+      @Controller('accounts')
+      export class AccountsController {
+        constructor(private readonly accounts: AccountsService) {}
+
+        @Post(':id/withdraw')
+        @HttpCode(200)
+        withdraw(@Param('id', ParseIntPipe) id: number, @Body() body: { amount: number }) {
+          return this.accounts.withdraw(id, body.amount);
+        }
+      }
+
+      @Module({ controllers: [AccountsController], providers: [AccountsService] })
+      export class AccountsModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { AccountsModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [AccountsModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('успішне зняття — 200', async () => {
+        await request(server).post('/accounts/1/withdraw').send({ amount: 30 }).expect(200, { id: 1, balance: 70 });
+      });
+      test('невалідна сума — 400', async () => {
+        const res = await request(server).post('/accounts/1/withdraw').send({ amount: -5 }).expect(400);
+        expect(res.body.message).toBe('amount must be positive');
+      });
+      test('недостатньо коштів — 409', async () => {
+        const res = await request(server).post('/accounts/1/withdraw').send({ amount: 1000 }).expect(409);
+        expect(res.body).toMatchObject({ statusCode: 409, message: 'insufficient funds' });
+      });
+      test('немає рахунку — 404', async () => {
+        await request(server).post('/accounts/7/withdraw').send({ amount: 1 }).expect(404);
+      });
+  - id: nest-singleton-quiz
+    order: 8
+    type: quiz
+    title: Стан у сервісі
+    difficulty: 4
+    prompt: "Сервіс зберігає `private currentUser` у полі й заповнює його в кожному запиті. Що не так?"
+    options:
+      - Нічого, кожен запит має свій екземпляр
+      - Сервіс — singleton, тож паралельні запити перезапишуть дані один одного
+      - Поле буде undefined
+      - Nest заборонить компіляцію
+    answer: [1]
+    explanation: Провайдери за замовчуванням спільні для всіх запитів. Дані запиту передавайте параметрами або через request-scope / AsyncLocalStorage.
+  - id: nest-dynamic-module
+    variants: [{"MailService":"MailerService","MAIL_OPTIONS":"MAILER_OPTIONS","MailModule":"MailerModule"},{"MailService":"EmailService","MAIL_OPTIONS":"EMAIL_OPTIONS","MailModule":"EmailModule"}]
+    order: 9
+    type: code
+    language: ts
+    title: Динамічний модуль forRoot
+    difficulty: 4
+    prompt: |
+      Напишіть `MailModule.forRoot({ from })`, що повертає `DynamicModule` з провайдером `MAIL_OPTIONS` (useValue) і `MailService`, і експортує `MailService`.
+      `MailService.compose(to, subject)` повертає `{ from, to, subject }`. Застосуйте його в `AppModule` з `from: 'noreply@shop.ua'`.
+    starter: |
+      import { DynamicModule, Inject, Injectable, Module } from '@nestjs/common';
+
+      export const MAIL_OPTIONS = 'MAIL_OPTIONS';
+
+      @Injectable()
+      export class MailService {
+        compose(to: string, subject: string) {
+          return { from: '', to, subject };
+        }
+      }
+
+      @Module({})
+      export class MailModule {}
+
+      @Module({ imports: [] })
+      export class AppModule {}
+    solution: |
+      import { DynamicModule, Inject, Injectable, Module } from '@nestjs/common';
+
+      export const MAIL_OPTIONS = 'MAIL_OPTIONS';
+
+      @Injectable()
+      export class MailService {
+        constructor(@Inject(MAIL_OPTIONS) private readonly options: { from: string }) {}
+        compose(to: string, subject: string) {
+          return { from: this.options.from, to, subject };
+        }
+      }
+
+      @Module({})
+      export class MailModule {
+        static forRoot(options: { from: string }): DynamicModule {
+          return {
+            module: MailModule,
+            providers: [{ provide: MAIL_OPTIONS, useValue: options }, MailService],
+            exports: [MailService],
+          };
+        }
+      }
+
+      @Module({ imports: [MailModule.forRoot({ from: 'noreply@shop.ua' })] })
+      export class AppModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import { AppModule, MailModule, MailService } from './solution';
+
+      test('forRoot повертає динамічний модуль', () => {
+        const dm = MailModule.forRoot({ from: 'a@b.c' });
+        expect(dm.module).toBe(MailModule);
+        expect(dm.exports).toContain(MailService);
+      });
+      test('AppModule налаштовує відправника', async () => {
+        const app = await Test.createTestingModule({ imports: [AppModule] }).compile();
+        expect(app.get(MailService).compose('ann@x.io', 'Вітаємо')).toEqual({ from: 'noreply@shop.ua', to: 'ann@x.io', subject: 'Вітаємо' });
+      });
+  - id: nest-in-project
+    order: 10
+    type: open
+    title: Структура свого Nest-проєкту
+    difficulty: 4
+    prompt: Перегляньте модулі свого NestJS-проєкту.
+    checklist:
+      - Кожна предметна область — окремий модуль, експортує лише потрібне
+      - У контролерах немає бізнес-логіки й прямих запитів до БД
+      - Конфігурація приходить через провайдер, а не process.env у сервісах

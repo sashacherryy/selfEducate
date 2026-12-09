@@ -1,0 +1,631 @@
+id: browser-apis
+title: Браузерний JavaScript і Web APIs
+level: junior
+area: frontend
+summary: DOM і його оновлення, події, спливання і делегування, форми в JS, fetch і помилки мережі, AbortController, URL і URLSearchParams, localStorage і sessionStorage, завантаження файлів, межа між браузером і сервером.
+prerequisites: [js-essentials, html-forms]
+tags: [web-apis, javascript]
+estimatedHours: 3.5
+cheatsheet:
+  - "Текст користувача — `textContent`, ніколи `innerHTML` (XSS)."
+  - "Події: capturing → target → bubbling → дія за замовчуванням (якщо не `preventDefault`)."
+  - "Делегування: один обробник на списку + `event.target.closest(...)`."
+  - "fetch відхиляється лише без відповіді; 4xx/5xx перевіряйте через `res.ok`."
+  - "Застарілі запити скасовуйте `AbortController`, `AbortError` не показуйте як помилку."
+  - "Фільтри й сторінка — у URL через `URLSearchParams` і `history.replaceState`."
+  - "localStorage — лише рядки: JSON + версія + `try/catch`; не для токенів."
+cards:
+  - q: Чому не можна вставляти ввід користувача через innerHTML?
+    a: Розмітка з вводу виконається, наприклад img з onerror запустить чужий скрипт (XSS). Для тексту використовують textContent.
+  - q: Чим event.target відрізняється від event.currentTarget?
+    a: target — елемент, на якому сталася подія (куди клікнули), currentTarget — елемент, на якому висить обробник.
+  - q: Що дає делегування подій?
+    a: Один обробник на батьківському елементі обслуговує всіх нащадків, зокрема доданих пізніше, і не треба знімати обробники з кожного рядка.
+  - q: Чи відхилиться проміс fetch на відповідь 404?
+    a: Ні. fetch відхиляється лише без відповіді (мережа, CORS, скасування); статус перевіряють через res.ok.
+  - q: Навіщо скасовувати попередній запит пошуку?
+    a: Повільна відповідь на старий запит може прийти після нової й перезаписати правильні результати; abort() це запобігає й економить мережу.
+  - q: Чому JSON.parse даних з localStorage варто загортати в try/catch?
+    a: Дані могли зіпсуватись, їх міг змінити користувач або стара версія застосунку зберегла інший формат.
+tasks:
+  - id: dom-xss-quiz
+    order: 1
+    type: quiz
+    title: Безпечний вивід тексту
+    difficulty: 1
+    required: true
+    prompt: "Потрібно показати імʼя, яке ввів користувач, у `<span id=\"user\">`. Як правильно?"
+    options:
+      - "span.innerHTML = name"
+      - "span.textContent = name"
+      - "span.outerHTML = `<span>${name}</span>`"
+      - "document.write(name)"
+    answer: [1]
+    explanation: textContent вставляє рядок як текст. innerHTML, outerHTML і document.write розбирають його як розмітку, тож імʼя на кшталт <img src=x onerror=...> виконає скрипт.
+  - id: dom-render-list
+    variants: [{"renderTodos":"renderTasks"},{"renderTodos":"drawTodos"}]
+    order: 2
+    type: code
+    language: dom
+    title: Список справ без React
+    difficulty: 1
+    required: true
+    prompt: |
+      Напишіть `renderTodos(list, todos)`, що повністю перемальовує `<ul>` за масивом `{ id, title, done }`:
+      - кожна справа — `<li data-id="<id>">` з прапорцем `<input type="checkbox">` (відмічений, якщо `done`), текстом у `<span>` і кнопкою `<button type="button" data-action="remove">Видалити</button>`;
+      - виконана справа отримує клас `done`;
+      - назва вставляється як текст, а не як розмітка (захист від XSS);
+      - повторний виклик замінює вміст, а не дописує.
+    setup: |
+      <ul id="todos"></ul>
+    starter: |
+      type Todo = { id: number; title: string; done: boolean };
+
+      export function renderTodos(list: HTMLUListElement, todos: Todo[]): void {
+        for (const todo of todos) {
+          list.innerHTML += `<li>${todo.title}</li>`;
+        }
+      }
+    solution: |
+      type Todo = { id: number; title: string; done: boolean };
+
+      function renderItem(todo: Todo): HTMLLIElement {
+        const li = document.createElement('li');
+        li.dataset.id = String(todo.id);
+        li.classList.toggle('done', todo.done);
+
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = todo.done;
+
+        const title = document.createElement('span');
+        title.textContent = todo.title;
+
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.dataset.action = 'remove';
+        remove.textContent = 'Видалити';
+
+        li.append(box, title, remove);
+        return li;
+      }
+
+      export function renderTodos(list: HTMLUListElement, todos: Todo[]): void {
+        list.replaceChildren(...todos.map(renderItem));
+      }
+    tests: |
+      import { renderTodos } from './solution';
+
+      const list = () => document.getElementById('todos') as HTMLUListElement;
+      const todos = [
+        { id: 1, title: 'Купити хліб', done: false },
+        { id: 2, title: 'Подзвонити мамі', done: true },
+      ];
+
+      test('рядки з data-id, прапорцем, текстом і кнопкою', () => {
+        renderTodos(list(), todos);
+        const items = [...list().querySelectorAll('li')];
+        expect(items.map((li) => li.dataset.id)).toEqual(['1', '2']);
+        expect(items.map((li) => li.querySelector('span')?.textContent)).toEqual(['Купити хліб', 'Подзвонити мамі']);
+        expect(items.map((li) => (li.querySelector('input[type="checkbox"]') as HTMLInputElement).checked)).toEqual([false, true]);
+        expect(items[0]!.querySelector('button[data-action="remove"]')).toHaveTextContent('Видалити');
+      });
+      test('клас done у виконаних', () => {
+        renderTodos(list(), todos);
+        expect([...list().children].map((li) => li.classList.contains('done'))).toEqual([false, true]);
+      });
+      test('повторний виклик замінює вміст', () => {
+        renderTodos(list(), todos);
+        renderTodos(list(), [{ id: 3, title: 'Одна', done: false }]);
+        expect(list().children).toHaveLength(1);
+      });
+      test('назва — текст, а не розмітка', () => {
+        renderTodos(list(), [{ id: 4, title: '<img src=x onerror="alert(1)">', done: false }]);
+        expect(list().querySelector('img')).toBeNull();
+        expect(list().querySelector('span')?.textContent).toBe('<img src=x onerror="alert(1)">');
+      });
+  - id: dom-delegation
+    variants: [{"bindTodoList":"wireTodoList"},{"bindTodoList":"listenTodos"}]
+    order: 3
+    type: code
+    language: dom
+    title: Делегування подій
+    difficulty: 2
+    prompt: |
+      Напишіть `bindTodoList(list, { onToggle, onRemove })` з **одним** обробником на кожен тип події на самому `<ul>`:
+      - клік на кнопці `[data-action="remove"]` усередині `li[data-id]` → `onRemove(id)` (id — рядок з `data-id`);
+      - зміна прапорця в рядку → `onToggle(id, checked)`;
+      - має працювати і для рядків, доданих після виклику;
+      - функція повертає `unbind()`, що знімає обробники (зручно через `AbortController`).
+    setup: |
+      <ul id="todos">
+        <li data-id="1"><input type="checkbox"> <span>Купити хліб</span> <button type="button" data-action="remove">Видалити</button></li>
+      </ul>
+    starter: |
+      export function bindTodoList(
+        list: HTMLUListElement,
+        handlers: { onToggle: (id: string, checked: boolean) => void; onRemove: (id: string) => void },
+      ): () => void {
+        list.querySelectorAll('button').forEach((button) => {
+          button.addEventListener('click', () => handlers.onRemove('?'));
+        });
+        return () => {};
+      }
+    solution: |
+      export function bindTodoList(
+        list: HTMLUListElement,
+        handlers: { onToggle: (id: string, checked: boolean) => void; onRemove: (id: string) => void },
+      ): () => void {
+        const controller = new AbortController();
+        const idOf = (el: Element) => el.closest<HTMLElement>('li[data-id]')?.dataset.id;
+
+        list.addEventListener(
+          'click',
+          (event) => {
+            const button = (event.target as Element).closest('[data-action="remove"]');
+            const id = button && idOf(button);
+            if (id) handlers.onRemove(id);
+          },
+          { signal: controller.signal },
+        );
+        list.addEventListener(
+          'change',
+          (event) => {
+            const box = event.target as HTMLInputElement;
+            const id = box.type === 'checkbox' ? idOf(box) : undefined;
+            if (id) handlers.onToggle(id, box.checked);
+          },
+          { signal: controller.signal },
+        );
+        return () => controller.abort();
+      }
+    tests: |
+      import { fireEvent, screen } from '@testing-library/dom';
+      import { bindTodoList } from './solution';
+
+      const list = () => document.getElementById('todos') as HTMLUListElement;
+      const addRow = (id: string, title: string) => {
+        const li = document.createElement('li');
+        li.dataset.id = id;
+        li.innerHTML = `<input type="checkbox"> <span>${title}</span> <button type="button" data-action="remove">Видалити</button>`;
+        list().append(li);
+        return li;
+      };
+
+      test('видалення і перемикання наявного рядка', () => {
+        const onRemove = vi.fn();
+        const onToggle = vi.fn();
+        const unbind = bindTodoList(list(), { onRemove, onToggle });
+        fireEvent.click(list().querySelector('li[data-id="1"] button')!);
+        fireEvent.click(list().querySelector('li[data-id="1"] input')!);
+        expect(onRemove).toHaveBeenCalledWith('1');
+        expect(onToggle).toHaveBeenCalledWith('1', true);
+        unbind();
+      });
+      test('працює для рядків, доданих пізніше', () => {
+        const onRemove = vi.fn();
+        const unbind = bindTodoList(list(), { onRemove, onToggle: vi.fn() });
+        const row = addRow('7', 'Нова справа');
+        fireEvent.click(row.querySelector('button')!);
+        expect(onRemove).toHaveBeenCalledWith('7');
+        unbind();
+      });
+      test('клік повз кнопку нічого не видаляє', () => {
+        const onRemove = vi.fn();
+        const unbind = bindTodoList(list(), { onRemove, onToggle: vi.fn() });
+        fireEvent.click(screen.getByText('Купити хліб'));
+        expect(onRemove).not.toHaveBeenCalled();
+        unbind();
+      });
+      test('unbind знімає обробники', () => {
+        const onRemove = vi.fn();
+        const onToggle = vi.fn();
+        bindTodoList(list(), { onRemove, onToggle })();
+        fireEvent.click(list().querySelector('li[data-id="1"] button')!);
+        fireEvent.click(list().querySelector('li[data-id="1"] input')!);
+        expect(onRemove).not.toHaveBeenCalled();
+        expect(onToggle).not.toHaveBeenCalled();
+      });
+  - id: dom-event-phases
+    order: 4
+    type: order
+    title: Шлях події кліку
+    difficulty: 2
+    prompt: Користувач клікнув на посилання всередині картки. Розставте етапи обробки події.
+    items:
+      - Подія йде від window вниз до посилання (capturing)
+      - Спрацьовують обробники на самому посиланні (target)
+      - Подія спливає через картку і її предків до window (bubbling)
+      - Браузер переходить за посиланням, якщо ніхто не викликав preventDefault
+  - id: dom-url-filters
+    variants: [{"readFilters":"parseQuery","writeFilters":"buildQuery"},{"readFilters":"fromSearch","writeFilters":"toSearch"}]
+    order: 5
+    type: code
+    language: ts
+    title: Фільтри в адресі сторінки
+    difficulty: 2
+    required: true
+    prompt: |
+      Фільтри каталогу `{ q: string; category: string; page: number; tags: string[] }` мають жити в URL. Напишіть дві функції:
+      - `readFilters(search)` — розбирає рядок на кшталт `?q=кава&tag=new&tag=sale&page=2`. Типові значення: `q: ''`, `category: 'all'`, `page: 1`, `tags: []`. Сторінка — ціле число від 1, усе інше (`abc`, `0`, `-3`) дає 1. Кожен тег — окремий параметр `tag`.
+      - `writeFilters(filters)` — зворотна дія: рядок із `?` у порядку `q`, `category`, `page`, `tag…`, без параметрів з типовими значеннями. Якщо всі значення типові — порожній рядок.
+      Використайте `URLSearchParams`: він сам кодує пробіли й кирилицю.
+    starter: |
+      export type Filters = { q: string; category: string; page: number; tags: string[] };
+
+      export function readFilters(search: string): Filters {
+        const [, q = ''] = search.split('q=');
+        return { q, category: 'all', page: 1, tags: [] };
+      }
+
+      export function writeFilters(filters: Filters): string {
+        return `?q=${filters.q}&category=${filters.category}&page=${filters.page}`;
+      }
+    solution: |
+      export type Filters = { q: string; category: string; page: number; tags: string[] };
+
+      export function readFilters(search: string): Filters {
+        const params = new URLSearchParams(search);
+        const page = Number(params.get('page'));
+        return {
+          q: params.get('q') ?? '',
+          category: params.get('category') ?? 'all',
+          page: Number.isInteger(page) && page >= 1 ? page : 1,
+          tags: params.getAll('tag'),
+        };
+      }
+
+      export function writeFilters(filters: Filters): string {
+        const params = new URLSearchParams();
+        if (filters.q) params.set('q', filters.q);
+        if (filters.category !== 'all') params.set('category', filters.category);
+        if (filters.page > 1) params.set('page', String(filters.page));
+        for (const tag of filters.tags) params.append('tag', tag);
+        const query = params.toString();
+        return query ? `?${query}` : '';
+      }
+    tests: |
+      import { readFilters, writeFilters } from './solution';
+
+      test('розбирає параметри з кирилицею і кількома тегами', () => {
+        expect(readFilters('?q=%D0%BA%D0%B0%D0%B2%D0%B0&tag=new&tag=sale&page=2')).toEqual({ q: 'кава', category: 'all', page: 2, tags: ['new', 'sale'] });
+      });
+      test('типові значення і некоректна сторінка', () => {
+        expect(readFilters('')).toEqual({ q: '', category: 'all', page: 1, tags: [] });
+        expect(readFilters('?page=abc').page).toBe(1);
+        expect(readFilters('?page=0').page).toBe(1);
+        expect(readFilters('?page=-3').page).toBe(1);
+      });
+      test('записує лише нетипові значення у правильному порядку', () => {
+        expect(writeFilters({ q: 'зелений чай', category: 'tea', page: 3, tags: ['bio'] })).toBe(
+          '?q=%D0%B7%D0%B5%D0%BB%D0%B5%D0%BD%D0%B8%D0%B9+%D1%87%D0%B0%D0%B9&category=tea&page=3&tag=bio',
+        );
+        expect(writeFilters({ q: '', category: 'all', page: 1, tags: [] })).toBe('');
+      });
+      test('туди й назад без втрат', () => {
+        const filters = { q: 'кава & чай', category: 'drinks', page: 2, tags: ['new', 'sale'] };
+        expect(readFilters(writeFilters(filters))).toEqual(filters);
+      });
+  - id: dom-fetch-quiz
+    order: 6
+    type: quiz
+    title: fetch і статус 404
+    difficulty: 3
+    prompt: "Код: `try { const res = await fetch('/api/user/999'); const user = await res.json(); show(user); } catch { showError(); }`. Сервер відповів 404 з JSON `{ \"error\": \"not found\" }`. Що станеться?"
+    options:
+      - Спрацює catch, бо 404 — помилка
+      - "show() отримає { error: \"not found\" } як користувача"
+      - fetch поверне null
+      - Браузер сам повторить запит
+    answer: [1]
+    explanation: fetch відхиляється лише без відповіді. 404 — звичайна відповідь, тож код покаже обʼєкт помилки як користувача. Перевіряйте res.ok перед res.json().
+  - id: dom-abort-search
+    variants: [{"createSearch":"makeSearch"},{"createSearch":"searchWithCancel"}]
+    order: 7
+    type: code
+    language: dom
+    title: Пошук зі скасуванням запиту
+    difficulty: 3
+    required: true
+    prompt: |
+      Напишіть `createSearch(onResults)`, що повертає `search(query): Promise<void>`:
+      - порожній (або з пробілів) запит одразу викликає `onResults([])` без мережі;
+      - інакше — `fetch('/api/search?q=' + encodeURIComponent(query), { signal })` і `onResults(await res.json())`;
+      - новий виклик скасовує попередній незавершений запит через `AbortController`, а результати скасованого запиту не потрапляють в `onResults`;
+      - `AbortError` не вважається помилкою (проміс `search` просто завершується), інші помилки пробрасуються далі.
+    starter: |
+      export function createSearch(onResults: (items: string[]) => void) {
+        return async (query: string) => {
+          const res = await fetch('/api/search?q=' + query);
+          onResults(await res.json());
+        };
+      }
+    solution: |
+      export function createSearch(onResults: (items: string[]) => void) {
+        let controller: AbortController | null = null;
+        return async (query: string): Promise<void> => {
+          controller?.abort();
+          controller = null;
+          if (!query.trim()) {
+            onResults([]);
+            return;
+          }
+          const current = new AbortController();
+          controller = current;
+          try {
+            const res = await fetch('/api/search?q=' + encodeURIComponent(query), { signal: current.signal });
+            const items = (await res.json()) as string[];
+            if (!current.signal.aborted) onResults(items);
+          } catch (error) {
+            if ((error as Error).name === 'AbortError') return;
+            throw error;
+          }
+        };
+      }
+    tests: |
+      import { createSearch } from './solution';
+
+      const delays: Record<string, number> = { к: 60, кава: 10 };
+      const calls: { q: string; signal?: AbortSignal }[] = [];
+      const fakeFetch = vi.fn((url: string, init: RequestInit = {}) => {
+        const q = new URL(url, 'http://localhost').searchParams.get('q') ?? '';
+        calls.push({ q, signal: init.signal ?? undefined });
+        return new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(new Response(JSON.stringify([`${q}: результат`]))), delays[q] ?? 5);
+          init.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('Скасовано', 'AbortError'));
+          });
+        });
+      });
+      beforeEach(() => {
+        calls.length = 0;
+        fakeFetch.mockClear();
+        globalThis.fetch = fakeFetch as unknown as typeof fetch;
+      });
+
+      test('кодує запит і передає результати', async () => {
+        const onResults = vi.fn();
+        await createSearch(onResults)('кава');
+        expect(calls[0]!.q).toBe('кава');
+        expect(String(fakeFetch.mock.calls[0]![0])).toContain(encodeURIComponent('кава'));
+        expect(onResults).toHaveBeenCalledWith(['кава: результат']);
+      });
+      test('новий запит скасовує попередній', async () => {
+        const onResults = vi.fn();
+        const search = createSearch(onResults);
+        const slow = search('к');
+        const fast = search('кава');
+        await Promise.all([slow, fast]);
+        expect(calls[0]!.signal?.aborted).toBe(true);
+        expect(onResults).toHaveBeenCalledTimes(1);
+        expect(onResults).toHaveBeenCalledWith(['кава: результат']);
+      });
+      test('порожній запит без мережі', async () => {
+        const onResults = vi.fn();
+        await createSearch(onResults)('   ');
+        expect(fakeFetch).not.toHaveBeenCalled();
+        expect(onResults).toHaveBeenCalledWith([]);
+      });
+      test('мережеві помилки не ковтаються', async () => {
+        globalThis.fetch = vi.fn(async () => {
+          throw new TypeError('Failed to fetch');
+        }) as unknown as typeof fetch;
+        await expect(createSearch(vi.fn())('чай')).rejects.toThrow('Failed to fetch');
+      });
+  - id: dom-draft-storage
+    variants: [{"createDraftStore":"draftStorage"},{"createDraftStore":"makeDraftStore"}]
+    order: 8
+    type: code
+    language: dom
+    title: Чернетка форми в localStorage
+    difficulty: 4
+    prompt: |
+      Напишіть `createDraftStore(key, maxAgeMs = 7 днів)`, що повертає `{ save(data), load(), clear() }`:
+      - `save` пише в `localStorage` під ключем `key` рядок JSON `{ v: 1, savedAt: Date.now(), data }` і повертає `true`; якщо `setItem` кинув помилку (немає місця, сховище заборонене) — повертає `false`, не падаючи;
+      - `load` повертає `data` або `null`, якщо запису немає, JSON зіпсований, версія не 1 чи чернетка старша за `maxAgeMs`; некоректний запис видаляє;
+      - `clear` видаляє запис.
+    starter: |
+      export function createDraftStore(key: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
+        return {
+          save(data: unknown) {
+            localStorage.setItem(key, String(data));
+            return true;
+          },
+          load() {
+            return JSON.parse(localStorage.getItem(key)!);
+          },
+          clear() {},
+        };
+      }
+    solution: |
+      type Stored = { v: number; savedAt: number; data: unknown };
+
+      export function createDraftStore(key: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
+        return {
+          save(data: unknown): boolean {
+            try {
+              localStorage.setItem(key, JSON.stringify({ v: 1, savedAt: Date.now(), data }));
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          load(): unknown {
+            const raw = localStorage.getItem(key);
+            if (raw === null) return null;
+            try {
+              const stored = JSON.parse(raw) as Stored;
+              if (stored?.v === 1 && Date.now() - stored.savedAt <= maxAgeMs) return stored.data;
+            } catch {
+              // зіпсований JSON — нижче видаляємо запис
+            }
+            localStorage.removeItem(key);
+            return null;
+          },
+          clear(): void {
+            localStorage.removeItem(key);
+          },
+        };
+      }
+    tests: |
+      import { createDraftStore } from './solution';
+
+      const KEY = 'draft:order';
+      beforeEach(() => localStorage.clear());
+
+      test('зберігає і відновлює обʼєкт', () => {
+        const store = createDraftStore(KEY);
+        expect(store.save({ name: 'Оля', qty: 2 })).toBe(true);
+        expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ v: 1, data: { name: 'Оля', qty: 2 } });
+        expect(store.load()).toEqual({ name: 'Оля', qty: 2 });
+      });
+      test('немає запису або він зіпсований', () => {
+        const store = createDraftStore(KEY);
+        expect(store.load()).toBeNull();
+        localStorage.setItem(KEY, '{не json');
+        expect(store.load()).toBeNull();
+        expect(localStorage.getItem(KEY)).toBeNull();
+      });
+      test('інша версія або застаріла чернетка', () => {
+        const store = createDraftStore(KEY, 1000);
+        localStorage.setItem(KEY, JSON.stringify({ v: 2, savedAt: Date.now(), data: { a: 1 } }));
+        expect(store.load()).toBeNull();
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, savedAt: Date.now() - 5000, data: { a: 1 } }));
+        expect(store.load()).toBeNull();
+      });
+      test('помилка сховища не ламає застосунок', () => {
+        const store = createDraftStore(KEY);
+        const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+          throw new DOMException('Немає місця', 'QuotaExceededError');
+        });
+        try {
+          expect(store.save({ big: true })).toBe(false);
+        } finally {
+          (spy as unknown as { mockRestore: () => void }).mockRestore();
+        }
+        store.save({ ok: 1 });
+        store.clear();
+        expect(localStorage.getItem(KEY)).toBeNull();
+      });
+  - id: dom-file-upload
+    variants: [{"uploadAvatar":"sendAvatar","/api/avatar":"/api/profile/photo"},{"uploadAvatar":"uploadPhoto","/api/avatar":"/api/me/picture"}]
+    order: 9
+    type: code
+    language: dom
+    title: Завантаження аватарки
+    difficulty: 4
+    prompt: |
+      Напишіть `uploadAvatar(input, status)`: бере перший файл з `<input type="file">`, пише стан у `status.textContent` і повертає `true`, якщо аватар оновлено.
+      - немає файлу → «Оберіть файл»;
+      - тип не `image/png`, `image/jpeg` чи `image/webp` → «Дозволені лише PNG, JPEG або WebP» (без запиту);
+      - більше 2 МБ (2 × 1024 × 1024 байт) → «Файл більший за 2 МБ» (без запиту);
+      - інакше «Завантаження…», POST на `/api/avatar` з `FormData`, де файл у полі `avatar`;
+      - відповідь 2xx → «Аватар оновлено»; 413 → «Сервер не прийняв: файл завеликий»; інший статус → «Не вдалося завантажити, спробуйте ще раз»; мережева помилка → «Немає звʼязку з сервером».
+    setup: |
+      <label for="avatar">Аватар</label>
+      <input id="avatar" type="file" accept="image/png, image/jpeg, image/webp">
+      <p id="avatar-status" role="status"></p>
+    starter: |
+      export async function uploadAvatar(input: HTMLInputElement, status: HTMLElement): Promise<boolean> {
+        const body = new FormData();
+        body.append('file', input.files![0]!);
+        await fetch('/api/avatar', { method: 'POST', body });
+        status.textContent = 'Аватар оновлено';
+        return true;
+      }
+    solution: |
+      const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+      const MAX_BYTES = 2 * 1024 * 1024;
+
+      export async function uploadAvatar(input: HTMLInputElement, status: HTMLElement): Promise<boolean> {
+        const say = (text: string) => {
+          status.textContent = text;
+        };
+        const file = input.files?.[0];
+        if (!file) return say('Оберіть файл'), false;
+        if (!TYPES.includes(file.type)) return say('Дозволені лише PNG, JPEG або WebP'), false;
+        if (file.size > MAX_BYTES) return say('Файл більший за 2 МБ'), false;
+
+        say('Завантаження…');
+        const body = new FormData();
+        body.append('avatar', file);
+        try {
+          const res = await fetch('/api/avatar', { method: 'POST', body });
+          if (res.ok) return say('Аватар оновлено'), true;
+          say(res.status === 413 ? 'Сервер не прийняв: файл завеликий' : 'Не вдалося завантажити, спробуйте ще раз');
+          return false;
+        } catch {
+          say('Немає звʼязку з сервером');
+          return false;
+        }
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import { uploadAvatar } from './solution';
+
+      const input = () => screen.getByLabelText('Аватар') as HTMLInputElement;
+      const status = () => screen.getByRole('status');
+      const choose = (file?: File) => {
+        const dt = new DataTransfer();
+        if (file) dt.items.add(file);
+        input().files = dt.files;
+      };
+      const png = (bytes: number) => new File([new Uint8Array(bytes)], 'me.png', { type: 'image/png' });
+
+      test('без файлу і з неправильним типом — без запиту', async () => {
+        const fetchMock = vi.fn();
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        choose();
+        expect(await uploadAvatar(input(), status())).toBe(false);
+        expect(status()).toHaveTextContent('Оберіть файл');
+        choose(new File(['%PDF'], 'cv.pdf', { type: 'application/pdf' }));
+        expect(await uploadAvatar(input(), status())).toBe(false);
+        expect(status()).toHaveTextContent('Дозволені лише PNG, JPEG або WebP');
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+      test('завеликий файл — без запиту', async () => {
+        const fetchMock = vi.fn();
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        choose(png(2 * 1024 * 1024 + 1));
+        expect(await uploadAvatar(input(), status())).toBe(false);
+        expect(status()).toHaveTextContent('Файл більший за 2 МБ');
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+      test('успішне завантаження в полі avatar', async () => {
+        const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        choose(png(1024));
+        expect(await uploadAvatar(input(), status())).toBe(true);
+        expect(status()).toHaveTextContent('Аватар оновлено');
+        const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+        expect(url).toBe('/api/avatar');
+        expect(init.method).toBe('POST');
+        expect(((init.body as FormData).get('avatar') as File).name).toBe('me.png');
+      });
+      test('відповіді сервера і мережева помилка', async () => {
+        choose(png(1024));
+        globalThis.fetch = vi.fn(async () => new Response('', { status: 413 })) as unknown as typeof fetch;
+        expect(await uploadAvatar(input(), status())).toBe(false);
+        expect(status()).toHaveTextContent('Сервер не прийняв: файл завеликий');
+        globalThis.fetch = vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch;
+        await uploadAvatar(input(), status());
+        expect(status()).toHaveTextContent('Не вдалося завантажити, спробуйте ще раз');
+        globalThis.fetch = vi.fn(async () => {
+          throw new TypeError('Failed to fetch');
+        }) as unknown as typeof fetch;
+        await uploadAvatar(input(), status());
+        expect(status()).toHaveTextContent('Немає звʼязку з сервером');
+      });
+  - id: dom-in-project
+    order: 10
+    type: open
+    title: Браузерні API у своєму проєкті
+    difficulty: 4
+    prompt: Знайдіть у своєму проєкті місця, де працюєте з мережею, адресою і сховищем, і доведіть їх до ладу.
+    checklist:
+      - Кожен fetch перевіряє res.ok і показує зрозумілу помилку мережі
+      - Пошук або автодоповнення скасовує застарілі запити через AbortController
+      - Фільтри або сторінка списку зберігаються в URL і переживають оновлення сторінки
+      - Дані з localStorage читаються з try/catch і версією формату
+      - Немає innerHTML з даними користувача

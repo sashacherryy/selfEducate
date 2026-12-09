@@ -1,0 +1,142 @@
+id: fullstack
+title: Фулстек на TypeScript
+description: Від основ HTML, CSS, JavaScript і HTTP до React/Next.js, NestJS, PostgreSQL, Drizzle, Docker і DDD. Короткі теми, задачі прямо в браузері, картки повторення.
+version: "1"
+technologies:
+  - tag: javascript
+    label: JavaScript
+    area: fundamentals
+    description: Замикання, async/await, модулі, методи масивів
+  - tag: typescript
+    label: TypeScript
+    area: fundamentals
+    description: Типи, звуження, дженерики, утилітні типи
+  - tag: http
+    label: HTTP і REST
+    area: fundamentals
+    description: Методи, статус-коди, заголовки, дизайн API
+  - tag: git
+    label: Git
+    area: fundamentals
+    description: Гілки, коміти, rebase, pull request
+  - tag: testing
+    label: Тестування
+    area: fundamentals
+    description: Юніт-тести, моки, піраміда тестів
+  - tag: html
+    label: HTML
+    area: frontend
+    description: Структура документа, семантичні теги, посилання, таблиці, форми
+  - tag: css
+    label: CSS
+    area: frontend
+    description: Селектори, каскад, box model, стани, Flexbox, Grid, адаптивність
+  - tag: a11y
+    label: Доступність
+    area: frontend
+    description: Клавіатура, фокус, доступні назви, ARIA, контраст
+  - tag: web-apis
+    label: Браузерні API
+    area: frontend
+    description: DOM, події, fetch, AbortController, URL, сховища
+  - tag: react
+    label: React
+    area: frontend
+    description: Компоненти, стан, хуки
+  - tag: nextjs
+    label: Next.js
+    area: frontend
+    description: App Router, серверні компоненти, дані й кеш
+  - tag: redux
+    label: Redux Toolkit
+    area: frontend
+    description: Слайси, селектори, асинхронні thunk
+  - tag: zustand
+    label: Zustand
+    area: frontend
+    description: Легкий глобальний стан
+  - tag: nestjs
+    label: NestJS
+    area: backend
+    description: Модулі, DI, конвеєр запиту, тестування
+  - tag: auth
+    label: Автентифікація
+    area: backend
+    description: Паролі, JWT, сесії, ролі
+  - tag: postgresql
+    label: PostgreSQL і SQL
+    area: database
+    description: Запити, JOIN, проєктування схеми, індекси, транзакції
+  - tag: drizzle
+    label: Drizzle ORM
+    area: database
+    description: Схема в TypeScript, запити, звʼязки, міграції
+  - tag: docker
+    label: Docker
+    area: devops
+    description: Образи, контейнери, Compose, мережі й томи
+  - tag: ddd
+    label: Domain-Driven Design
+    area: architecture
+    description: Сутності, обʼєкти-значення, агрегати, контексти
+diagnostics:
+  - id: diag-closure
+    area: fundamentals
+    question: "Що виведе код: for (var i = 0; i < 3; i++) setTimeout(() => console.log(i))?"
+    options: ["0 1 2", "3 3 3", "undefined тричі", "Помилку"]
+    answer: 1
+  - id: diag-ts-unknown
+    area: fundamentals
+    question: Чим unknown відрізняється від any?
+    options: ["Нічим, це синоніми", "unknown не можна використати без перевірки типу", "unknown забороняє присвоювати значення", "any працює лише з обʼєктами"]
+    answer: 1
+  - id: diag-react-key
+    area: frontend
+    question: Навіщо React потрібен проп key у списках?
+    options: ["Для стилізації елементів", "Щоб розрізняти елементи між рендерами і зберігати їхній стан", "Щоб сортувати список", "Це обовʼязковий атрибут HTML"]
+    answer: 1
+  - id: diag-next-server
+    area: frontend
+    question: Які компоненти в App Router за замовчуванням?
+    options: ["Клієнтські", "Серверні", "Статичні HTML без React", "Залежить від імені файлу"]
+    answer: 1
+  - id: diag-nest-di
+    area: backend
+    question: Що потрібно, щоб сервіс можна було інжектити в контролер іншого модуля?
+    options: ["Нічого, все глобальне", "Додати сервіс у exports його модуля та імпортувати цей модуль", "Оголосити сервіс у controllers", "Створити його через new у конструкторі"]
+    answer: 1
+  - id: diag-nest-order
+    area: backend
+    question: У якому порядку Nest обробляє запит?
+    options: ["Pipes → Guards → Interceptors", "Guards → Interceptors → Pipes → Handler", "Interceptors → Guards → Handler → Pipes", "Handler → Pipes → Guards"]
+    answer: 1
+  - id: diag-sql-left-join
+    area: database
+    question: Що поверне LEFT JOIN для рядка зліва без пари справа?
+    options: ["Рядок не потрапить у результат", "Рядок з NULL у колонках правої таблиці", "Помилку", "Рядок, продубльований для кожного запису справа"]
+    answer: 1
+  - id: diag-sql-index
+    area: database
+    question: Коли індекс B-tree найменш корисний?
+    options: ["Пошук за рівністю", "Сортування за індексованою колонкою", "Колонка з двома значеннями на мільйони рядків", "Пошук за діапазоном"]
+    answer: 2
+  - id: diag-docker-layers
+    area: devops
+    question: Навіщо копіювати package.json і робити npm ci до копіювання решти коду?
+    options: ["Так менший образ", "Щоб шар із залежностями кешувався, поки вони не змінились", "Інакше npm не знайде файли", "Це вимога Docker"]
+    answer: 1
+  - id: diag-compose-net
+    area: devops
+    question: Як API в Compose звертається до сервісу db?
+    options: ["localhost:5432", "db:5432 — за імʼям сервісу", "Через IP хоста", "Ніяк, потрібна окрема мережа вручну"]
+    answer: 1
+  - id: diag-ddd-vo
+    area: architecture
+    question: Чим обʼєкт-значення відрізняється від сутності?
+    options: ["Має id", "Порівнюється за значенням і незмінний", "Зберігається в окремій таблиці", "Не може мати методів"]
+    answer: 1
+  - id: diag-ddd-aggregate
+    area: architecture
+    question: Яке правило для агрегату правильне?
+    options: ["Зовні можна змінювати будь-яку його частину", "Зміни йдуть лише через корінь, який охороняє інваріанти", "Агрегат = таблиця", "Агрегати посилаються один на одного обʼєктами"]
+    answer: 1

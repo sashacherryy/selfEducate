@@ -1,0 +1,456 @@
+id: css-basics
+title: "CSS: основи стилів"
+level: intern
+area: frontend
+summary: Селектори, каскад і специфічність, наслідування, box model, одиниці й кольори, CSS-змінні, стани й псевдокласи, псевдоелементи, DevTools.
+prerequisites: [html-semantics]
+tags: [css]
+estimatedHours: 3
+cheatsheet:
+  - "Каскад: походження й !important → inline → @layer → специфічність → порядок."
+  - "Специфічність (id, класи, типи): стилізуйте класами однакової ваги, без #id і !important."
+  - "Наслідуються текстові властивості (color, font), не наслідуються геометричні (margin, border)."
+  - "`box-sizing: border-box` — width включає padding і border."
+  - "Розміри тексту в `rem`, кольори й відступи — у `var(--token)`."
+  - "Кожен стан hover дублюйте на `:focus-visible`; не прибирайте outline без заміни."
+  - "Computed у DevTools показує, яке правило перемогло."
+cards:
+  - q: Що важливіше в каскаді — специфічність чи порядок правил?
+    a: Специфічність. Порядок вирішує лише між правилами однакової специфічності (і однакового походження та шару).
+  - q: Яка специфічність у селектора nav .link.active?
+    a: (0,2,1) — два класи й один тип.
+  - q: Чим content-box відрізняється від border-box?
+    a: У content-box width — лише вміст, padding і border додаються зверху; у border-box width — уся видима ширина разом із ними.
+  - q: Чим :focus-visible кращий за :focus для стилю фокусу?
+    a: Браузер показує його, коли фокус варто бачити (клавіатура), і не показує після кліку мишкою.
+  - q: Як працюють CSS-змінні в темах?
+    a: Змінна оголошується на :root і перевизначається в піддереві (.theme-dark); компоненти беруть var(--name) і автоматично отримують нове значення.
+  - q: Чому розмір шрифту краще задавати в rem?
+    a: rem рахується від шрифту кореня, тож поважає налаштування розміру тексту в браузері користувача.
+tasks:
+  - id: css-specificity-quiz
+    order: 1
+    type: quiz
+    title: Яке правило переможе
+    difficulty: 1
+    required: true
+    prompt: "Для `<button class=\"btn\">` є два правила: `button { color: blue }` і нижче `.btn { color: red }`. Якого кольору текст? А якщо поміняти правила місцями?"
+    options:
+      - "Червоний; після перестановки — синій"
+      - "Червоний в обох випадках: клас специфічніший за тип"
+      - "Синій в обох випадках: тип важливіший"
+      - "Залежить від браузера"
+    answer: [1]
+    explanation: Специфічність .btn — (0,1,0), button — (0,0,1). Порядок вирішує лише між однаково специфічними правилами.
+  - id: css-button
+    variants: [{"btn":"cta","Купити":"Замовити"},{"btn":"action","Купити":"Оформити"}]
+    order: 2
+    type: code
+    language: css
+    title: Кнопка за макетом
+    difficulty: 1
+    required: true
+    prompt: |
+      Оформіть кнопку `.btn` за макетом:
+      - фон `#1d4ed8`, білий текст, жирність 600;
+      - внутрішні відступи 12px зверху/знизу і 20px зліва/справа;
+      - без рамки, радіус кутів 8px.
+    setup: |
+      <button class="btn" type="button">Купити</button>
+    starter: |
+      .btn {
+        /* ваші стилі */
+      }
+    solution: |
+      .btn {
+        background: #1d4ed8;
+        color: #fff;
+        font-weight: 600;
+        padding: 12px 20px;
+        border: none;
+        border-radius: 8px;
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+
+      const style = () => getComputedStyle(screen.getByRole('button', { name: 'Купити' }));
+
+      test('кольори', () => {
+        expect(style().backgroundColor).toBe('rgb(29, 78, 216)');
+        expect(style().color).toBe('rgb(255, 255, 255)');
+      });
+      test('відступи', () => {
+        const s = style();
+        expect([s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]).toEqual(['12px', '20px', '12px', '20px']);
+      });
+      test('рамка, радіус і жирність', () => {
+        const s = style();
+        expect(s.borderTopWidth).toBe('0px');
+        expect(s.borderTopLeftRadius).toBe('8px');
+        expect(s.fontWeight).toBe('600');
+      });
+  - id: css-box-model
+    variants: [{"card":"tile"},{"card":"plan"}]
+    order: 3
+    type: code
+    language: css
+    title: Рівно 300 пікселів
+    difficulty: 2
+    prompt: |
+      Картка `.card` має займати **рівно 300px** у ширину разом із внутрішнім відступом 16px і рамкою `2px solid #e5e7eb`.
+      Додайте радіус 12px, зовнішній відступ 24px зверху і знизу та відцентруйте картку по горизонталі.
+    setup: |
+      <div class="card">
+        <h2>Тариф «Старт»</h2>
+        <p>Один сайт, 10 ГБ, підтримка в робочі дні.</p>
+      </div>
+    starter: |
+      .card {
+        width: 300px;
+        padding: 16px;
+        border: 2px solid #e5e7eb;
+      }
+    solution: |
+      .card {
+        box-sizing: border-box;
+        width: 300px;
+        padding: 16px;
+        border: 2px solid #e5e7eb;
+        border-radius: 12px;
+        margin: 24px auto;
+      }
+    tests: |
+      import page from './solution';
+
+      const card = () => page.root.querySelector('.card') as HTMLElement;
+
+      test('видима ширина — рівно 300px', () => {
+        expect(Math.round(card().getBoundingClientRect().width)).toBe(300);
+      });
+      test('padding і рамка за макетом', () => {
+        const s = getComputedStyle(card());
+        expect(s.paddingLeft).toBe('16px');
+        expect(s.borderTopWidth).toBe('2px');
+        expect(s.borderTopStyle).toBe('solid');
+        expect(s.borderTopLeftRadius).toBe('12px');
+      });
+      test('відцентровано і є відступи зверху й знизу', () => {
+        const s = getComputedStyle(card());
+        expect(s.marginTop).toBe('24px');
+        expect(s.marginBottom).toBe('24px');
+        const left = parseFloat(s.marginLeft);
+        expect(left).toBeGreaterThan(0);
+        expect(Math.abs(left - parseFloat(s.marginRight))).toBeLessThan(1);
+      });
+  - id: css-cascade-order
+    order: 4
+    type: order
+    title: Як каскад обирає значення
+    difficulty: 2
+    prompt: Розставте критерії каскаду від найсильнішого до найслабшого — у такому порядку браузер їх перевіряє.
+    items:
+      - Походження й важливість (!important)
+      - Inline-стилі в атрибуті style
+      - Шари каскаду (@layer)
+      - Специфічність селектора
+      - Порядок появи правила в коді
+  - id: css-specificity-fix
+    variants: [{"active":"current"},{"active":"selected"}]
+    order: 5
+    type: code
+    language: css
+    title: Чому активний пункт не помаранчевий
+    difficulty: 2
+    required: true
+    prompt: |
+      У меню активний пункт `.active` має бути помаранчевим (`#d97706`) і жирним (700), решта посилань — темно-сірі (`#333333`) без підкреслення.
+      Зараз правило `#menu a` перемагає `.active` за специфічністю. Перепишіть стилі на класах (`.menu`, `.link`, `.active`) так, щоб усе працювало
+      **без `!important` і без селекторів за id**.
+    setup: |
+      <nav id="menu" class="menu">
+        <a class="link active" href="/">Головна</a>
+        <a class="link" href="/blog">Блог</a>
+        <a class="link" href="/contacts">Контакти</a>
+      </nav>
+    starter: |
+      #menu a {
+        color: #333333;
+        text-decoration: none;
+      }
+
+      .active {
+        color: #d97706;
+        font-weight: 700;
+      }
+    solution: |
+      .menu .link {
+        color: #333333;
+        text-decoration: none;
+      }
+
+      .menu .link.active {
+        color: #d97706;
+        font-weight: 700;
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      test('активний пункт помаранчевий і жирний', () => {
+        const s = getComputedStyle(screen.getByRole('link', { name: 'Головна' }));
+        expect(s.color).toBe('rgb(217, 119, 6)');
+        expect(s.fontWeight).toBe('700');
+      });
+      test('інші пункти темно-сірі без підкреслення', () => {
+        const s = getComputedStyle(screen.getByRole('link', { name: 'Блог' }));
+        expect(s.color).toBe('rgb(51, 51, 51)');
+        expect(s.textDecorationLine).toBe('none');
+      });
+      test('без !important і без id у селекторах', () => {
+        expect(page.source).not.toContain('!important');
+        expect(page.rules().some((r) => r.selectorText.includes('#'))).toBe(false);
+      });
+  - id: css-inherit-quiz
+    order: 6
+    type: quiz
+    title: Що наслідується
+    difficulty: 3
+    prompt: "На `.card` задано `color`, `font-family`, `line-height`, `padding`, `border` і `background`. Які з них за замовчуванням отримає вкладений `<p>`? (кілька відповідей)"
+    options: ["color", "font-family", "line-height", "padding", "border", "background"]
+    answer: [0, 1, 2]
+    explanation: Наслідуються текстові властивості. Padding, border і background належать самій коробці; фон лише «просвічує» крізь прозорого нащадка.
+  - id: css-button-states
+    variants: [{"btn":"control"},{"btn":"pill"}]
+    order: 7
+    type: code
+    language: css
+    title: Стани кнопки і клавіатурний фокус
+    difficulty: 3
+    required: true
+    prompt: |
+      Зараз у кнопок `.btn` є лише `:hover`, а фокус прибрано через `outline: none`. Доведіть стани до ладу:
+      - фон `#1e40af` має зʼявлятися і при наведенні, і при клавіатурному фокусі: одне правило з селекторами `.btn:hover, .btn:focus-visible`;
+      - помітний фокус: на `.btn:focus-visible` — `outline: 3px solid #f59e0b` і `outline-offset: 2px`;
+      - вимкнена кнопка (`.btn:disabled`): прозорість 0.5 і курсор `not-allowed`;
+      - ніде не прибирайте outline (`outline: none` чи `outline: 0`).
+    setup: |
+      <button class="btn" type="button">Зберегти</button>
+      <button class="btn" type="button" disabled>Видалити</button>
+    starter: |
+      .btn {
+        background: #2563eb;
+        color: #fff;
+        border: 0;
+        padding: 10px 16px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+
+      .btn:hover {
+        background: #1e40af;
+      }
+
+      .btn:focus {
+        outline: none;
+      }
+    solution: |
+      .btn {
+        background: #2563eb;
+        color: #fff;
+        border: 0;
+        padding: 10px 16px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+
+      .btn:hover,
+      .btn:focus-visible {
+        background: #1e40af;
+      }
+
+      .btn:focus-visible {
+        outline: 3px solid #f59e0b;
+        outline-offset: 2px;
+      }
+
+      .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      test('вимкнена кнопка напівпрозора з курсором not-allowed', () => {
+        const s = getComputedStyle(screen.getByRole('button', { name: 'Видалити' }));
+        expect(s.opacity).toBe('0.5');
+        expect(s.cursor).toBe('not-allowed');
+        expect(getComputedStyle(screen.getByRole('button', { name: 'Зберегти' })).opacity).toBe('1');
+      });
+      test('hover і focus-visible мають спільний фон', () => {
+        const rule = page.rules().find((r) => r.selectorText.includes(':hover') && r.selectorText.includes(':focus-visible'));
+        expect(rule).toBeDefined();
+        expect(rule!.cssText).toMatch(/background/);
+      });
+      test('помітна рамка фокусу', () => {
+        const rule = page.rules().find((r) => /\.btn:focus-visible$/.test(r.selectorText.trim()) && r.style.outlineStyle);
+        expect(rule).toBeDefined();
+        expect(rule!.style.outlineWidth).toBe('3px');
+        expect(rule!.style.outlineStyle).toBe('solid');
+        expect(rule!.style.outlineOffset).toBe('2px');
+      });
+      test('outline ніде не прибрано', () => {
+        expect(page.rules().some((r) => r.style.outlineStyle === 'none' || r.style.outlineWidth === '0px' || /outline:\s*0/.test(r.cssText))).toBe(false);
+      });
+  - id: css-theme-vars
+    variants: [{"card":"note"},{"card":"panel"}]
+    order: 8
+    type: code
+    language: css
+    title: Світла і темна тема на змінних
+    difficulty: 3
+    prompt: |
+      Зробіть теми через CSS-змінні:
+      - на `:root`: `--color-bg: #ffffff` і `--color-text: #111827`;
+      - клас `.theme-dark` перевизначає їх: `--color-bg: #111827`, `--color-text: #f9fafb`;
+      - `.card` бере фон і колір тексту **лише** зі змінних (`var(--color-bg)`, `var(--color-text)`) і має padding 16px.
+    setup: |
+      <div class="app">
+        <article class="card">Світла тема</article>
+      </div>
+      <div class="app theme-dark">
+        <article class="card">Темна тема</article>
+      </div>
+    starter: |
+      .card {
+        background: #ffffff;
+        color: #111827;
+        padding: 16px;
+      }
+    solution: |
+      :root {
+        --color-bg: #ffffff;
+        --color-text: #111827;
+      }
+
+      .theme-dark {
+        --color-bg: #111827;
+        --color-text: #f9fafb;
+      }
+
+      .card {
+        background: var(--color-bg);
+        color: var(--color-text);
+        padding: 16px;
+      }
+    tests: |
+      import page from './solution';
+
+      const cards = () => [...page.root.querySelectorAll('.card')].map((el) => getComputedStyle(el));
+
+      test('змінні оголошено на :root', () => {
+        const root = getComputedStyle(document.documentElement);
+        expect(root.getPropertyValue('--color-bg').trim().toLowerCase()).toBe('#ffffff');
+        expect(root.getPropertyValue('--color-text').trim().toLowerCase()).toBe('#111827');
+      });
+      test('світла картка', () => {
+        const [light] = cards();
+        expect(light!.backgroundColor).toBe('rgb(255, 255, 255)');
+        expect(light!.color).toBe('rgb(17, 24, 39)');
+        expect(light!.paddingTop).toBe('16px');
+      });
+      test('темна картка отримує значення з .theme-dark', () => {
+        const [, dark] = cards();
+        expect(dark!.backgroundColor).toBe('rgb(17, 24, 39)');
+        expect(dark!.color).toBe('rgb(249, 250, 251)');
+      });
+      test('картка бере кольори лише зі змінних', () => {
+        const rule = page.rules().find((r) => r.selectorText.trim() === '.card');
+        expect(rule!.cssText).toContain('var(--color-bg)');
+        expect(rule!.cssText).toContain('var(--color-text)');
+      });
+  - id: css-form-states
+    variants: [{"check":"consent"},{"check":"agree-row"}]
+    order: 9
+    type: code
+    language: css
+    title: Стани полів форми
+    difficulty: 4
+    prompt: |
+      Зараз помилки підсвічуються класом `.error`, який ніхто не ставить. Використайте псевдокласи й псевдоелементи:
+      - мітка `label.required` отримує після тексту зірочку `" *"` кольору `#dc2626` (через `::after`, без зміни HTML);
+      - текстові поля: рамка `2px solid`; невалідне поле (`:invalid`) — колір рамки `#dc2626`, валідне (`:valid`) — `#16a34a`;
+      - підпис прапорця всередині `.check` стає жирним (700), коли прапорець відмічено: `input:checked + span`.
+    setup: |
+      <form class="form">
+        <label for="email" class="required">Email</label>
+        <input id="email" type="email" required>
+        <label for="name">Імʼя</label>
+        <input id="name" value="Оля">
+        <label class="check"><input type="checkbox" id="agree" checked> <span>Погоджуюсь з умовами</span></label>
+      </form>
+    starter: |
+      input {
+        border: 2px solid #9ca3af;
+      }
+
+      .error {
+        border-color: #dc2626;
+      }
+    solution: |
+      input {
+        border: 2px solid #9ca3af;
+      }
+
+      label.required::after {
+        content: " *";
+        color: #dc2626;
+      }
+
+      input:invalid {
+        border-color: #dc2626;
+      }
+
+      input:valid {
+        border-color: #16a34a;
+      }
+
+      .check input:checked + span {
+        font-weight: 700;
+      }
+    tests: |
+      import page from './solution';
+
+      const $ = (sel: string) => page.root.querySelector(sel) as HTMLElement;
+
+      test('зірочка біля обовʼязкового поля', () => {
+        const after = getComputedStyle($('label.required'), '::after');
+        expect(after.content.replace(/["']/g, '').trim()).toBe('*');
+        expect(after.color).toBe('rgb(220, 38, 38)');
+        expect(getComputedStyle($('label[for="name"]'), '::after').content).toBe('none');
+      });
+      test('невалідне поле з червоною рамкою', () => {
+        const s = getComputedStyle($('#email'));
+        expect(s.borderTopWidth).toBe('2px');
+        expect(s.borderTopColor).toBe('rgb(220, 38, 38)');
+      });
+      test('валідне поле із зеленою рамкою', () => {
+        expect(getComputedStyle($('#name')).borderTopColor).toBe('rgb(22, 163, 74)');
+      });
+      test('жирний підпис відміченого прапорця', () => {
+        expect(getComputedStyle($('.check span')).fontWeight).toBe('700');
+        ($('#agree') as HTMLInputElement).checked = false;
+        expect(getComputedStyle($('.check span')).fontWeight).toBe('400');
+      });
+  - id: css-in-project
+    order: 10
+    type: open
+    title: Ревізія стилів проєкту
+    difficulty: 4
+    prompt: Пройдіться по стилях свого проєкту з DevTools і наведіть лад в основах.
+    checklist:
+      - Додав глобальний box-sizing border-box і базовий шрифт у rem
+      - Виніс кольори й відступи у CSS-змінні на :root
+      - Прибрав щонайменше одне !important або селектор за id, переписавши на класи
+      - У кожної кнопки й посилання є помітний :focus-visible
+      - Розібрав у вкладці Computed хоча б одне правило, що не застосовувалось

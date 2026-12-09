@@ -1,0 +1,314 @@
+id: js-essentials
+title: Сучасний JavaScript
+level: intern
+area: fundamentals
+summary: Замикання, цикл подій, async/await, методи масивів і модулі — фундамент усього стеку.
+tags: [javascript]
+estimatedHours: 3
+cheatsheet:
+  - "Замикання: функція памʼятає змінні з місця, де її створили."
+  - "Порядок: синхронний код → мікрозадачі (`await`, `then`) → макрозадачі (`setTimeout`)."
+  - "Незалежні async-операції: `Promise.all`, а не `await` у циклі."
+  - "`map`/`filter`/`reduce` повертають новий масив, оригінал не змінюється."
+  - "Оновлення без мутацій: `{ ...obj, key: value }`, `[...arr, item]`."
+cards:
+  - q: Що таке замикання?
+    a: Функція разом із доступом до змінних області видимості, де її створили, навіть після завершення зовнішньої функції.
+  - q: "Порядок виводу: log('A'); setTimeout(()=>log('B')); Promise.resolve().then(()=>log('C')); log('D')"
+    a: A D C B — спершу синхронний код, потім мікрозадачі, потім таймер.
+  - q: Чим Promise.all відрізняється від Promise.allSettled?
+    a: all відхиляється при першій помилці; allSettled чекає всіх і повертає статус кожного.
+  - q: Чому await у циклі for може бути повільним?
+    a: Запити виконуються послідовно; незалежні краще запускати разом через Promise.all.
+  - q: Що повертає reduce?
+    a: Одне значення, накопичене проходом по масиву (суму, обʼєкт, мапу тощо).
+  - q: Чим const відрізняється від let?
+    a: const не можна перепризначити, але вміст обʼєкта чи масиву змінювати можна; let можна перепризначити.
+tasks:
+  - id: const-let
+    order: 1
+    type: quiz
+    title: const і обʼєкти
+    difficulty: 1
+    required: true
+    prompt: "Що станеться: `const user = { name: 'Ann' }; user.name = 'Bob';`"
+    options:
+      - TypeError, бо const
+      - Властивість зміниться на Bob
+      - Створиться новий обʼєкт
+      - Нічого, присвоєння ігнорується
+    answer: [1]
+    explanation: const забороняє перепризначати змінну, але не змінювати обʼєкт, на який вона посилається.
+  - id: event-loop-order
+    order: 2
+    type: order
+    title: Порядок виводу
+    difficulty: 1
+    prompt: "Розставте виводи в тому порядку, в якому їх надрукує код: `log('sync 1'); setTimeout(() => log('timeout')); Promise.resolve().then(() => log('promise')); log('sync 2');`"
+    items:
+      - sync 1
+      - sync 2
+      - promise
+      - timeout
+    explanation: Синхронний код іде першим, потім мікрозадачі (проміси), і лише потім таймери.
+  - id: make-counter
+    variants: [{"makeCounter":"createTally","inc":"up"},{"makeCounter":"counterOf","inc":"next"}]
+    order: 3
+    type: code
+    language: js
+    title: Лічильник на замиканні
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть `makeCounter(start = 0)`, що повертає обʼєкт з методами `inc()` (збільшує і повертає нове значення), `reset()` (повертає до `start`) і `value()`.
+      Стан має бути прихованим у замиканні: ззовні не повинно бути властивості `count`.
+    starter: |
+      export function makeCounter(start = 0) {
+        // ваш код
+      }
+    solution: |
+      export function makeCounter(start = 0) {
+        let count = start;
+        return {
+          inc: () => ++count,
+          reset: () => { count = start; },
+          value: () => count,
+        };
+      }
+    tests: |
+      import { makeCounter } from './solution';
+
+      test('inc збільшує і повертає значення', () => {
+        const c = makeCounter();
+        expect(c.inc()).toBe(1);
+        expect(c.inc()).toBe(2);
+        expect(c.value()).toBe(2);
+      });
+      test('стартове значення і reset', () => {
+        const c = makeCounter(10);
+        c.inc();
+        c.reset();
+        expect(c.value()).toBe(10);
+      });
+      test('лічильники незалежні, стан прихований', () => {
+        const a = makeCounter();
+        const b = makeCounter();
+        a.inc();
+        expect(b.value()).toBe(0);
+        expect(a).not.toHaveProperty('count');
+      });
+  - id: array-methods
+    variants: [{"paidRevenueByCustomer":"revenuePerCustomer"},{"paidRevenueByCustomer":"paidTotalsByCustomer"}]
+    order: 4
+    type: code
+    language: js
+    title: Виручка оплачених замовлень
+    difficulty: 2
+    prompt: |
+      Напишіть `paidRevenueByCustomer(orders)`. Кожне замовлення: `{ customer, total, paid }`.
+      Поверніть обʼєкт `{ [customer]: сума total оплачених замовлень }`. Неоплачені ігноруйте, вхідний масив не змінюйте.
+    starter: |
+      export function paidRevenueByCustomer(orders) {
+        return {};
+      }
+    solution: |
+      export function paidRevenueByCustomer(orders) {
+        return orders
+          .filter((o) => o.paid)
+          .reduce((acc, o) => ({ ...acc, [o.customer]: (acc[o.customer] ?? 0) + o.total }), {});
+      }
+    tests: |
+      import { paidRevenueByCustomer } from './solution';
+
+      const orders = [
+        { customer: 'ann', total: 100, paid: true },
+        { customer: 'bob', total: 40, paid: false },
+        { customer: 'ann', total: 20, paid: true },
+        { customer: 'bob', total: 5, paid: true },
+      ];
+      test('сумує оплачені замовлення по клієнтах', () => {
+        expect(paidRevenueByCustomer(orders)).toEqual({ ann: 120, bob: 5 });
+      });
+      test('порожній масив — порожній обʼєкт', () => {
+        expect(paidRevenueByCustomer([])).toEqual({});
+      });
+      test('не змінює вхідні дані', () => {
+        const copy = JSON.parse(JSON.stringify(orders));
+        paidRevenueByCustomer(orders);
+        expect(orders).toEqual(copy);
+      });
+  - id: promise-all-quiz
+    order: 5
+    type: quiz
+    title: Паралельні запити
+    difficulty: 2
+    prompt: "Є три незалежні запити по 300 мс. Скільки приблизно триватиме `await Promise.all([a(), b(), c()])`?"
+    options: ["300 мс", "900 мс", "600 мс", "Залежить від порядку в масиві"]
+    answer: [0]
+    explanation: Запити стартують одночасно, тож чекаємо найдовший з них.
+  - id: fetch-all
+    variants: [{"loadUsers":"fetchUsers"},{"loadUsers":"getUsersById"}]
+    order: 6
+    type: code
+    language: js
+    title: Завантажити все паралельно
+    difficulty: 3
+    required: true
+    prompt: |
+      Напишіть `async function loadUsers(ids, fetchUser)`. `fetchUser(id)` повертає проміс з користувачем.
+      Завантажте всіх **паралельно** і поверніть масив у порядку `ids`. Тест перевіряє і результат, і те, що запити справді йдуть одночасно.
+    starter: |
+      export async function loadUsers(ids, fetchUser) {
+        const users = [];
+        for (const id of ids) {
+          users.push(await fetchUser(id));
+        }
+        return users;
+      }
+    solution: |
+      export async function loadUsers(ids, fetchUser) {
+        return Promise.all(ids.map((id) => fetchUser(id)));
+      }
+    tests: |
+      import { loadUsers } from './solution';
+
+      const fetchUser = (id) => new Promise((r) => setTimeout(() => r({ id }), 80));
+
+      test('повертає користувачів у порядку id', async () => {
+        expect(await loadUsers([3, 1, 2], fetchUser)).toEqual([{ id: 3 }, { id: 1 }, { id: 2 }]);
+      });
+      test('запити виконуються паралельно', async () => {
+        const start = Date.now();
+        await loadUsers([1, 2, 3, 4, 5], fetchUser);
+        expect(Date.now() - start).toBeLessThan(250);
+      });
+  - id: with-timeout
+    variants: [{"withTimeout":"timeoutAfter"},{"withTimeout":"raceWithTimeout"}]
+    order: 7
+    type: code
+    language: js
+    title: Тайм-аут для промісу
+    difficulty: 3
+    prompt: |
+      Напишіть `withTimeout(promise, ms)`: повертає результат `promise`, якщо він встиг за `ms`, інакше відхиляється з помилкою `new Error('Timeout')`.
+      Підказка: `Promise.race`.
+    starter: |
+      export function withTimeout(promise, ms) {
+        return promise;
+      }
+    solution: |
+      export function withTimeout(promise, ms) {
+        let timer;
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Timeout')), ms);
+        });
+        return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+      }
+    tests: |
+      import { withTimeout } from './solution';
+
+      const later = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+
+      test('повертає результат, якщо встиг', async () => {
+        await expect(withTimeout(later(20, 'ok'), 200)).resolves.toBe('ok');
+      });
+      test('відхиляється з Timeout, якщо не встиг', async () => {
+        await expect(withTimeout(later(300, 'late'), 50)).rejects.toThrow('Timeout');
+      });
+  - id: immutable-update
+    variants: [{"toggleTodo":"toggleDone"},{"toggleTodo":"flipTodo"}]
+    order: 8
+    type: code
+    language: js
+    title: Незмінне оновлення стану
+    difficulty: 3
+    prompt: |
+      Стан списку справ: `{ todos: [{ id, title, done }], filter }`. Напишіть `toggleTodo(state, id)`, що повертає **новий** стан, де в справи з `id` інвертовано `done`.
+      Початковий стан і незмінені справи не мають змінюватися (інші справи — ті самі обʼєкти).
+    starter: |
+      export function toggleTodo(state, id) {
+        const todo = state.todos.find((t) => t.id === id);
+        todo.done = !todo.done;
+        return state;
+      }
+    solution: |
+      export function toggleTodo(state, id) {
+        return {
+          ...state,
+          todos: state.todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+        };
+      }
+    tests: |
+      import { toggleTodo } from './solution';
+
+      const state = { filter: 'all', todos: [{ id: 1, title: 'a', done: false }, { id: 2, title: 'b', done: false }] };
+
+      test('інвертує done потрібної справи', () => {
+        expect(toggleTodo(state, 1).todos[0].done).toBe(true);
+      });
+      test('повертає новий обʼєкт і не мутує старий', () => {
+        const next = toggleTodo(state, 1);
+        expect(next).not.toBe(state);
+        expect(next.todos).not.toBe(state.todos);
+        expect(state.todos[0].done).toBe(false);
+      });
+      test('незмінені справи — ті самі обʼєкти', () => {
+        const next = toggleTodo(state, 1);
+        expect(next.todos[1]).toBe(state.todos[1]);
+        expect(next.filter).toBe('all');
+      });
+  - id: debounce
+    variants: [{"debounce":"debounced"},{"debounce":"makeDebounced"}]
+    order: 9
+    type: code
+    language: js
+    title: Debounce
+    difficulty: 4
+    prompt: |
+      Напишіть `debounce(fn, ms)`: повертає функцію, яка викликає `fn` лише після того, як минуло `ms` мілісекунд без нових викликів. `fn` отримує аргументи **останнього** виклику.
+      Так роблять пошук «під час введення», щоб не слати запит на кожну літеру.
+    starter: |
+      export function debounce(fn, ms) {
+        return (...args) => fn(...args);
+      }
+    solution: |
+      export function debounce(fn, ms) {
+        let timer;
+        return (...args) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => fn(...args), ms);
+        };
+      }
+    tests: |
+      import { debounce } from './solution';
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      test('викликає один раз з останніми аргументами', async () => {
+        const fn = vi.fn();
+        const d = debounce(fn, 40);
+        d('r'); d('re'); d('rea'); d('react');
+        expect(fn).not.toHaveBeenCalled();
+        await sleep(80);
+        expect(fn).toHaveBeenCalledTimes(1);
+        expect(fn).toHaveBeenCalledWith('react');
+      });
+      test('окремі серії — окремі виклики', async () => {
+        const fn = vi.fn();
+        const d = debounce(fn, 30);
+        d(1);
+        await sleep(60);
+        d(2);
+        await sleep(60);
+        expect(fn).toHaveBeenCalledTimes(2);
+      });
+  - id: js-in-project
+    order: 10
+    type: open
+    title: Аудит асинхронного коду у своєму проєкті
+    difficulty: 4
+    prompt: Відкрийте свій проєкт і знайдіть місця, де незалежні асинхронні операції виконуються послідовно.
+    checklist:
+      - Знайшов щонайменше одне місце з await у циклі або послідовними незалежними await
+      - Переписав його через Promise.all (або allSettled, якщо часткові помилки допустимі)
+      - Перевірив, що мутації стану замінено на незмінні оновлення там, де це важливо

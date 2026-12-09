@@ -1,0 +1,535 @@
+id: css-layout
+title: "CSS: компонування й адаптивність"
+level: intern
+area: frontend
+summary: Нормальний потік, позиціювання і z-index, Flexbox, Grid, переповнення, media queries і mobile-first, гнучкі одиниці, адаптивні зображення, логічні властивості, container queries.
+prerequisites: [css-basics]
+tags: [css]
+estimatedHours: 3.5
+cheatsheet:
+  - "Одна вісь (меню, кнопки) — Flexbox; рядки й колонки разом (каталог, сторінка) — Grid."
+  - "`justify-content` — уздовж головної осі, `align-items` — поперек; відстані — `gap`."
+  - "`repeat(auto-fill, minmax(200px, 1fr))` — адаптивна сітка без media queries."
+  - "Mobile-first: база для вузького екрана, далі `@media (min-width: …)`, де ламається вміст."
+  - "`img { max-width: 100%; height: auto }`, довгі слова — `overflow-wrap: anywhere`, не `100vw`."
+  - "`z-index` діє в межах контексту накладання; модалки — `position: fixed` у кінці body."
+  - "Container query реагує на ширину контейнера, media query — на ширину вікна."
+cards:
+  - q: Чим justify-content відрізняється від align-items у flex-контейнері?
+    a: justify-content розподіляє елементи вздовж головної осі (за замовчуванням горизонтальної), align-items вирівнює їх поперек неї.
+  - q: Що робить grid-template-columns repeat(auto-fill, minmax(200px, 1fr))?
+    a: Створює стільки колонок шириною від 200px, скільки вміщується, і ділить між ними залишок місця.
+  - q: Чому width 100vw часто дає горизонтальну прокрутку?
+    a: 100vw включає ширину вертикальної смуги прокрутки, тож блок стає ширшим за видиму область.
+  - q: Чому модальне вікно з z-index 9999 може опинитися під шапкою?
+    a: Його предок створює контекст накладання з меншим z-index; порівнюються контексти, а не числа всередині них.
+  - q: Що означає mobile-first?
+    a: Базові стилі пишуться для вузького екрана, а ширші варіанти додаються через media query з min-width.
+  - q: Коли брати container query замість media query?
+    a: Коли компонент живе в контейнерах різної ширини (бічна панель і основна колонка) і має підлаштовуватися під контейнер, а не під вікно.
+tasks:
+  - id: layout-flex-quiz
+    order: 1
+    type: quiz
+    title: Шапка в один рядок
+    difficulty: 1
+    required: true
+    prompt: Логотип має стояти зліва, меню справа, і обидва — по центру по вертикалі. Що найпростіше дає такий результат?
+    options:
+      - "float: left для логотипа і float: right для меню"
+      - "display: flex; justify-content: space-between; align-items: center"
+      - "position: absolute для меню з right: 0"
+      - "display: grid; grid-template-columns: repeat(12, 1fr)"
+    answer: [1]
+    explanation: Flexbox розкладає елементи вздовж однієї осі; space-between розводить їх по краях, align-items центрує поперек.
+  - id: layout-header
+    variants: [{"site-header":"topbar","Зерно":"Хмелі"},{"site-header":"masthead","Зерно":"Борошно"}]
+    order: 2
+    type: code
+    language: css
+    title: Шапка на Flexbox
+    difficulty: 1
+    required: true
+    prompt: |
+      Зверстайте шапку `.site-header`:
+      - flex-контейнер: логотип притиснутий ліворуч, меню праворуч, обидва по центру по вертикалі;
+      - внутрішні відступи 12px зверху/знизу і 24px ліворуч/праворуч;
+      - меню `.nav` — теж flex, посилання в рядок з відстанню 16px (через `gap`).
+    setup: |
+      <header class="site-header">
+        <a class="logo" href="/">Зерно</a>
+        <nav class="nav">
+          <a href="/menu">Меню</a>
+          <a href="/about">Про нас</a>
+          <a href="/contacts">Контакти</a>
+        </nav>
+      </header>
+    starter: |
+      .site-header {
+        /* ваші стилі */
+      }
+    solution: |
+      .site-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 24px;
+      }
+
+      .nav {
+        display: flex;
+        gap: 16px;
+      }
+    tests: |
+      import page from './solution';
+
+      const $ = (s: string) => page.root.querySelector(s) as HTMLElement;
+
+      test('шапка — flex з елементами по краях і по центру', () => {
+        const s = getComputedStyle($('.site-header'));
+        expect(s.display).toBe('flex');
+        expect(s.justifyContent).toBe('space-between');
+        expect(s.alignItems).toBe('center');
+      });
+      test('відступи шапки', () => {
+        const s = getComputedStyle($('.site-header'));
+        expect([s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]).toEqual(['12px', '24px', '12px', '24px']);
+      });
+      test('логотип зліва, меню справа', () => {
+        const header = $('.site-header').getBoundingClientRect();
+        expect(Math.round($('.logo').getBoundingClientRect().left - header.left)).toBe(24);
+        expect(Math.round(header.right - $('.nav').getBoundingClientRect().right)).toBe(24);
+      });
+      test('посилання меню в один рядок з gap 16px', () => {
+        const s = getComputedStyle($('.nav'));
+        expect(s.display).toBe('flex');
+        expect(s.columnGap).toBe('16px');
+        const tops = [...$('.nav').querySelectorAll('a')].map((a) => Math.round(a.getBoundingClientRect().top));
+        expect(new Set(tops).size).toBe(1);
+      });
+  - id: layout-grid-catalog
+    variants: [{"catalog":"gallery","product":"photo"},{"catalog":"shelf","product":"book"}]
+    order: 3
+    type: code
+    language: css
+    title: Каталог на Grid
+    difficulty: 2
+    prompt: |
+      Список `.catalog` має стати адаптивною сіткою карток `.product` **без жодної media query**:
+      - колонки щонайменше 200px, стільки, скільки вміщується, і рівно ділять залишок місця;
+      - відстань між картками 16px по обох осях;
+      - прибрати маркери списку і стандартні відступи `ul` (`margin` і `padding` — 0).
+      Тести перевіряють кількість колонок на ширині вікна 375, 768 і 1000px.
+    setup: |
+      <ul class="catalog">
+        <li class="product">Еспресо</li>
+        <li class="product">Американо</li>
+        <li class="product">Капучино</li>
+        <li class="product">Лате</li>
+        <li class="product">Флет вайт</li>
+        <li class="product">Раф</li>
+      </ul>
+    starter: |
+      .catalog {
+        display: flex;
+        flex-wrap: wrap;
+      }
+    solution: |
+      .catalog {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+        gap: 16px;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+    tests: |
+      import page from './solution';
+
+      const columnsAt = async (width: number) => {
+        const v = await page.at(width);
+        const lefts = [...v.document.querySelectorAll('.product')].map((el) => Math.round(el.getBoundingClientRect().left));
+        return new Set(lefts).size;
+      };
+
+      test('сітка з відступами 16px і без маркерів', () => {
+        const s = getComputedStyle(page.root.querySelector('.catalog')!);
+        expect(s.display).toBe('grid');
+        expect([s.rowGap, s.columnGap]).toEqual(['16px', '16px']);
+        expect(s.listStyleType).toBe('none');
+        expect([s.paddingLeft, s.marginTop]).toEqual(['0px', '0px']);
+      });
+      test('телефон 375px — одна колонка', async () => {
+        expect(await columnsAt(375)).toBe(1);
+      });
+      test('планшет 768px — три колонки', async () => {
+        expect(await columnsAt(768)).toBe(3);
+      });
+      test('десктоп 1000px — чотири колонки', async () => {
+        expect(await columnsAt(1000)).toBe(4);
+      });
+      test('без media queries', () => {
+        expect(page.source).not.toContain('@media');
+      });
+  - id: layout-mobile-first-order
+    order: 4
+    type: order
+    title: Як ставити точки зупину
+    difficulty: 2
+    prompt: Розставте кроки адаптивної верстки в підході mobile-first.
+    items:
+      - Зверстати вузьку версію без media queries
+      - Поступово розширювати вікно в DevTools
+      - Помітити ширину, на якій вміст починає виглядати погано
+      - Додати там @media (min-width) з новими правилами
+      - Перевірити 320px і масштаб 200% без горизонтальної прокрутки
+  - id: layout-mobile-menu
+    variants: [{"menu":"main-nav"},{"menu":"primary-links"}]
+    order: 5
+    type: code
+    language: css
+    title: Меню mobile-first
+    difficulty: 2
+    required: true
+    prompt: |
+      Меню `.menu` — flex-контейнер.
+      - На вузьких екранах (база, без media query): пункти стовпчиком, відстань 8px.
+      - Від ширини **768px** включно: пункти в рядок, відстань 24px.
+      Пишіть mobile-first: у стилях можуть бути лише media queries з `min-width`.
+    setup: |
+      <nav class="menu">
+        <a href="/">Головна</a>
+        <a href="/catalog">Каталог</a>
+        <a href="/sale">Знижки</a>
+        <a href="/help">Допомога</a>
+      </nav>
+    starter: |
+      .menu {
+        display: flex;
+        gap: 24px;
+      }
+    solution: |
+      .menu {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      @media (min-width: 768px) {
+        .menu {
+          flex-direction: row;
+          gap: 24px;
+        }
+      }
+    tests: |
+      import page from './solution';
+
+      const menuAt = async (width: number) => {
+        const v = await page.at(width);
+        return v.window.getComputedStyle(v.document.querySelector('.menu')!);
+      };
+
+      test('375px — стовпчик із відстанню 8px', async () => {
+        const s = await menuAt(375);
+        expect(s.display).toBe('flex');
+        expect(s.flexDirection).toBe('column');
+        expect(s.rowGap).toBe('8px');
+      });
+      test('1024px — рядок із відстанню 24px', async () => {
+        const s = await menuAt(1024);
+        expect(s.flexDirection).toBe('row');
+        expect(s.columnGap).toBe('24px');
+      });
+      test('рівно 768px — уже рядок, 767px — ще стовпчик', async () => {
+        expect((await menuAt(768)).flexDirection).toBe('row');
+        expect((await menuAt(767)).flexDirection).toBe('column');
+      });
+      test('лише min-width media queries', () => {
+        const media = [...page.sheet!.cssRules].filter((r) => r instanceof CSSMediaRule) as CSSMediaRule[];
+        expect(media.length).toBeGreaterThan(0);
+        expect(media.every((m) => m.conditionText.includes('min-width') && !m.conditionText.includes('max-width'))).toBe(true);
+      });
+  - id: layout-overflow-quiz
+    order: 6
+    type: quiz
+    title: Звідки горизонтальна прокрутка
+    difficulty: 3
+    prompt: На телефоні сторінка прокручується вбік. Що з переліченого може бути причиною? (кілька відповідей)
+    options:
+      - "Зображення з width: 600px без max-width"
+      - "Довгий URL без можливості переносу"
+      - "Блок з width: 100% і box-sizing: border-box"
+      - "Блок з width: 100vw і горизонтальним padding"
+      - "Список із list-style: none"
+    answer: [0, 1, 3]
+    explanation: Фіксована ширина, нерозривний текст і 100vw з padding виходять за межі екрана. width 100% з border-box вміщується в батька.
+  - id: layout-fix-overflow
+    variants: [{"post":"entry","banner":"promo"},{"post":"story","banner":"notice"}]
+    order: 7
+    type: code
+    language: css
+    title: Прибрати горизонтальну прокрутку
+    difficulty: 3
+    required: true
+    prompt: |
+      На екрані 360px стаття `.post` вилазить за межі вікна. Виправте три причини:
+      - зображення не ширше за статтю і зберігає пропорції;
+      - довге посилання `.url` переноситься (`overflow-wrap`);
+      - банер `.banner` займає ширину статті разом із padding, а не `100vw`.
+      Тести відкривають сторінку у вікні шириною 360px.
+    setup: |
+      <article class="post">
+        <h2>Звіт за квартал</h2>
+        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='300'%3E%3Crect width='600' height='300' fill='%2393c5fd'/%3E%3C/svg%3E" width="600" height="300" alt="Графік продажів за квартал">
+        <p class="url">Файл: https://example.com/reports/quarterly_sales_and_marketing_overview_final_version_2026.pdf</p>
+        <div class="banner">Знижка 20% на річну підписку</div>
+      </article>
+    starter: |
+      .post {
+        padding: 16px;
+      }
+
+      .banner {
+        width: 100vw;
+        padding: 16px;
+        background: #fef3c7;
+      }
+    solution: |
+      .post {
+        padding: 16px;
+      }
+
+      .post img {
+        max-width: 100%;
+        height: auto;
+      }
+
+      .url {
+        overflow-wrap: anywhere;
+      }
+
+      .banner {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 16px;
+        background: #fef3c7;
+      }
+    tests: |
+      import page from './solution';
+
+      const at360 = async () => {
+        const v = await page.at(360);
+        const rect = (s: string) => v.document.querySelector(s)!.getBoundingClientRect();
+        return { v, rect };
+      };
+
+      test('немає горизонтальної прокрутки на 360px', async () => {
+        const { v } = await at360();
+        expect(v.document.documentElement.scrollWidth).toBeLessThanOrEqual(360);
+      });
+      test('зображення в межах статті і з пропорціями 2:1', async () => {
+        const { rect } = await at360();
+        const img = rect('.post img');
+        expect(img.right).toBeLessThanOrEqual(rect('.post').right);
+        expect(Math.round(img.width / img.height)).toBe(2);
+      });
+      test('довге посилання переноситься', async () => {
+        const { v } = await at360();
+        const url = v.document.querySelector('.url') as HTMLElement;
+        expect(url.scrollWidth).toBeLessThanOrEqual(url.clientWidth);
+      });
+      test('банер вміщується у статтю', async () => {
+        const { rect } = await at360();
+        expect(rect('.banner').right).toBeLessThanOrEqual(rect('.post').right);
+        expect(page.source).not.toContain('100vw');
+      });
+  - id: layout-modal
+    variants: [{"modal":"popup"},{"modal":"lightbox"}]
+    order: 8
+    type: code
+    language: css
+    title: Модальне вікно під шапкою
+    difficulty: 4
+    prompt: |
+      Липка шапка `.topbar` має `z-index: 100`, а підкладка модального вікна `.modal-backdrop` зараз позиціонована абсолютно з `z-index: 10`: вона не покриває вікно й ховається під шапкою. Виправте:
+      - підкладка закриває **все вікно** незалежно від прокрутки (`position: fixed`, `inset: 0`) і лежить над шапкою;
+      - вікно `.modal` по центру екрана (flex на підкладці);
+      - ширина вікна 100%, але не більше 400px.
+      Тести відкривають сторінку у вікні 800×600.
+    setup: |
+      <header class="topbar">Магазин</header>
+      <main><p>Вміст сторінки</p></main>
+      <div class="modal-backdrop">
+        <div class="modal" role="dialog" aria-labelledby="modal-title">
+          <h2 id="modal-title">Видалити товар?</h2>
+          <button type="button">Так</button>
+        </div>
+      </div>
+    starter: |
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        background: #111827;
+        color: #fff;
+        padding: 16px;
+      }
+
+      .modal-backdrop {
+        position: absolute;
+        z-index: 10;
+        background: rgba(0, 0, 0, 0.5);
+      }
+
+      .modal {
+        background: #fff;
+        padding: 24px;
+        border-radius: 12px;
+      }
+    solution: |
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        background: #111827;
+        color: #fff;
+        padding: 16px;
+      }
+
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.5);
+      }
+
+      .modal {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 400px;
+        background: #fff;
+        padding: 24px;
+        border-radius: 12px;
+      }
+    tests: |
+      import page from './solution';
+
+      const view = async () => {
+        const v = await page.at(800, 600);
+        const el = (s: string) => v.document.querySelector(s) as HTMLElement;
+        return { v, el };
+      };
+
+      test('підкладка фіксована на все вікно', async () => {
+        const { v, el } = await view();
+        expect(v.window.getComputedStyle(el('.modal-backdrop')).position).toBe('fixed');
+        const r = el('.modal-backdrop').getBoundingClientRect();
+        expect([r.left, r.top, Math.round(r.width), Math.round(r.height)]).toEqual([0, 0, 800, 600]);
+      });
+      test('підкладка над шапкою', async () => {
+        const { v, el } = await view();
+        const z = (s: string) => Number(v.window.getComputedStyle(el(s)).zIndex);
+        expect(z('.modal-backdrop')).toBeGreaterThan(z('.topbar'));
+        expect(v.document.elementFromPoint(10, 10)?.closest('.modal-backdrop')).toBeTruthy();
+      });
+      test('вікно по центру екрана', async () => {
+        const { el } = await view();
+        const r = el('.modal').getBoundingClientRect();
+        expect(Math.abs(r.left + r.width / 2 - 400)).toBeLessThan(2);
+        expect(Math.abs(r.top + r.height / 2 - 300)).toBeLessThan(2);
+      });
+      test('ширина до 400px', async () => {
+        const { el } = await view();
+        expect(Math.round(el('.modal').getBoundingClientRect().width)).toBe(400);
+        const narrow = await page.at(360, 600);
+        expect(narrow.document.querySelector('.modal')!.getBoundingClientRect().width).toBeLessThanOrEqual(360);
+      });
+  - id: layout-container-query
+    variants: [{"card":"teaser"},{"card":"lesson"}]
+    order: 9
+    type: code
+    language: css
+    title: Картка, що підлаштовується під контейнер
+    difficulty: 4
+    prompt: |
+      Одна картка `.card` стоїть у вузькому (300px) і широкому (600px) слоті `.slot`.
+      - Слоти — контейнери за шириною (`container-type: inline-size`).
+      - Картка — grid з відстанню 12px і логічними відступами `padding-inline: 16px`; за замовчуванням одна колонка.
+      - Коли контейнер має ширину від 400px — дві колонки: `120px 1fr` (зображення ліворуч від тексту).
+      Використовуйте `@container`, а не `@media`: ширина вікна тут ні до чого.
+    setup: |
+      <div class="slot" style="width: 300px">
+        <article class="card">
+          <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%23fca5a5'/%3E%3C/svg%3E" width="120" height="80" alt="">
+          <div><h3>Курс CSS</h3><p>12 уроків</p></div>
+        </article>
+      </div>
+      <div class="slot" style="width: 600px">
+        <article class="card">
+          <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%23fca5a5'/%3E%3C/svg%3E" width="120" height="80" alt="">
+          <div><h3>Курс CSS</h3><p>12 уроків</p></div>
+        </article>
+      </div>
+    starter: |
+      .card {
+        display: flex;
+        gap: 12px;
+      }
+    solution: |
+      .slot {
+        container-type: inline-size;
+      }
+
+      .card {
+        display: grid;
+        gap: 12px;
+        padding-inline: 16px;
+      }
+
+      @container (min-width: 400px) {
+        .card {
+          grid-template-columns: 120px 1fr;
+        }
+      }
+    tests: |
+      import page from './solution';
+
+      const cards = () => [...page.root.querySelectorAll('.card')].map((c) => getComputedStyle(c));
+      const tracks = (s: CSSStyleDeclaration) => (s.gridTemplateColumns === 'none' ? 1 : s.gridTemplateColumns.split(' ').length);
+
+      test('слоти — контейнери за шириною', () => {
+        const slots = [...page.root.querySelectorAll('.slot')].map((s) => getComputedStyle(s).containerType);
+        expect(slots).toEqual(['inline-size', 'inline-size']);
+      });
+      test('у вузькому слоті одна колонка', () => {
+        const [narrow] = cards();
+        expect(narrow!.display).toBe('grid');
+        expect(tracks(narrow!)).toBe(1);
+      });
+      test('у широкому — дві колонки, перша 120px', () => {
+        const [, wide] = cards();
+        expect(tracks(wide!)).toBe(2);
+        expect(wide!.gridTemplateColumns.split(' ')[0]).toBe('120px');
+      });
+      test('логічні відступи і container query замість media', () => {
+        const [narrow] = cards();
+        expect([narrow!.paddingLeft, narrow!.paddingRight]).toEqual(['16px', '16px']);
+        expect(page.source).toContain('padding-inline');
+        expect(page.source).toContain('@container');
+        expect(page.source).not.toContain('@media');
+      });
+  - id: layout-in-project
+    order: 10
+    type: open
+    title: Адаптивна перевірка сторінок
+    difficulty: 4
+    prompt: Пройдіть ключові сторінки свого проєкту в режимі адаптивного дизайну DevTools.
+    checklist:
+      - Перевірив кожну сторінку на 320px і з масштабом 200% без горизонтальної прокрутки
+      - Переписав щонайменше один макет з float або position на flex чи grid
+      - Медіа-запити написані mobile-first і стоять там, де ламається вміст
+      - Зображення мають max-width 100%, width і height
+      - Модальні вікна й тости рендеряться в кінці body з position fixed

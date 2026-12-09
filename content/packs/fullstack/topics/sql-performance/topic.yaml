@@ -1,0 +1,292 @@
+id: sql-performance
+title: "SQL: індекси, плани і транзакції"
+level: middle
+area: database
+summary: Як читати EXPLAIN, звичайні, складені й часткові індекси, upsert, keyset-пагінація, атомарні оновлення і транзакції.
+prerequisites: [sql-joins-aggregates, sql-design]
+tags: [postgresql]
+estimatedHours: 3
+cheatsheet:
+  - "`EXPLAIN` / `EXPLAIN ANALYZE` — план запиту."
+  - "Складений індекс: колонки з рівністю → колонка сортування/діапазону."
+  - "Функція над колонкою вимикає звичайний індекс — потрібен індекс на вираз."
+  - "Частковий індекс: `CREATE INDEX ... WHERE status = 'new'`."
+  - "Upsert: `INSERT ... ON CONFLICT (key) DO UPDATE SET x = EXCLUDED.x`."
+  - "Keyset: `WHERE (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC`."
+  - "Атомарно: `UPDATE ... WHERE balance >= $1 RETURNING ...`."
+cards:
+  - q: Що означає Seq Scan у плані?
+    a: База читає всю таблицю; на великих таблицях з вибірковою умовою це сигнал додати індекс.
+  - q: Чому індекс (status, created_at) не допоможе для WHERE created_at > ...?
+    a: Складений індекс відсортований спочатку за status; без умови на першу колонку ним не скористатися ефективно.
+  - q: Чому WHERE lower(email) = ... не використовує індекс на email?
+    a: Індекс побудовано за значенням email, а не lower(email); потрібен індекс на вираз.
+  - q: Чим погана пагінація з великим OFFSET?
+    a: База читає й відкидає всі пропущені рядки, тож далекі сторінки повільні.
+  - q: Що таке EXCLUDED в ON CONFLICT DO UPDATE?
+    a: Рядок, який намагалися вставити; через нього беруть нові значення.
+  - q: Як уникнути гонки при списанні коштів?
+    a: Умовний UPDATE з перевіркою балансу в WHERE або транзакція з SELECT ... FOR UPDATE.
+  - q: Що таке проблема N+1?
+    a: Один запит за списком і ще по запиту на кожен елемент; лікується JOIN або вибіркою WHERE id IN (...).
+tasks:
+  - id: sqlp-function-quiz
+    order: 1
+    type: quiz
+    title: Чому індекс не працює
+    difficulty: 1
+    required: true
+    prompt: "Є індекс `CREATE INDEX ON users (email)`. Запит `SELECT * FROM users WHERE lower(email) = 'ann@x.io'` робить Seq Scan. Що допоможе?"
+    options:
+      - VACUUM FULL
+      - "Індекс на вираз: CREATE INDEX ON users (lower(email))"
+      - Збільшити LIMIT
+      - Додати ORDER BY email
+    answer: [1]
+  - id: sqlp-transfer-order
+    order: 2
+    type: order
+    title: Переказ коштів
+    difficulty: 2
+    prompt: Розставте кроки безпечного переказу між рахунками в одній транзакції.
+    items:
+      - BEGIN
+      - SELECT ... FROM accounts WHERE id IN (1, 2) FOR UPDATE
+      - Перевірити, що на рахунку 1 достатньо коштів
+      - UPDATE accounts SET balance = balance - 100 WHERE id = 1
+      - UPDATE accounts SET balance = balance + 100 WHERE id = 2
+      - COMMIT
+  - id: sqlp-first-index
+    variants: [{"orders":"purchases"},{"orders":"sales"}]
+    order: 3
+    type: code
+    language: sql
+    title: Перший індекс
+    difficulty: 2
+    required: true
+    prompt: |
+      У таблиці `orders` 30 000 рядків. Запит `SELECT * FROM orders WHERE customer_id = 42` робить Seq Scan.
+      Створіть індекс `orders_customer_idx`, щоб план використовував індекс.
+    setup: &bigorders |
+      CREATE TABLE orders (
+        id int PRIMARY KEY,
+        customer_id int NOT NULL,
+        status text NOT NULL,
+        total int NOT NULL,
+        created_at timestamptz NOT NULL
+      );
+      INSERT INTO orders
+      SELECT g, (g % 2000) + 1,
+        CASE WHEN g % 50 = 0 THEN 'new' WHEN g % 7 = 0 THEN 'cancelled' ELSE 'paid' END,
+        (g * 37) % 5000 + 100,
+        timestamptz '2026-01-01 00:00:00+00' + g * interval '7 minutes'
+      FROM generate_series(1, 30000) g;
+      ANALYZE orders;
+    starter: |
+      -- створіть індекс
+      SELECT 1;
+    solution: |
+      CREATE INDEX orders_customer_idx ON orders (customer_id);
+    tests: |
+      import { explain, run } from 'learn:sql';
+
+      test('план використовує індекс', async () => {
+        await run();
+        const plan = await explain('SELECT * FROM orders WHERE customer_id = 42');
+        expect(plan).toContain('orders_customer_idx');
+        expect(plan).not.toContain('Seq Scan');
+      });
+  - id: sqlp-composite
+    variants: [{"orders":"purchases"},{"orders":"sales"}]
+    order: 4
+    type: code
+    language: sql
+    title: Індекс без сортування
+    difficulty: 3
+    prompt: |
+      Черга обробки показує 20 найновіших замовлень зі статусом `new`:
+      `SELECT id FROM orders WHERE status = 'new' ORDER BY created_at DESC LIMIT 20`.
+      Створіть складений індекс `orders_status_created_idx`, щоб у плані зник вузол `Sort`.
+    setup: *bigorders
+    starter: |
+      CREATE INDEX orders_status_created_idx ON orders (status);
+    solution: |
+      CREATE INDEX orders_status_created_idx ON orders (status, created_at);
+    tests: |
+      import { explain, query, run } from 'learn:sql';
+
+      const SQL = `SELECT id FROM orders WHERE status = 'new' ORDER BY created_at DESC LIMIT 20`;
+
+      beforeAll(async () => {
+        await run();
+      });
+
+      test('план без Sort і з індексом', async () => {
+        const plan = await explain(SQL);
+        expect(plan).toContain('orders_status_created_idx');
+        expect(plan).not.toMatch(/\bSort\b/);
+      });
+      test('порядок колонок: спочатку рівність, потім сортування', async () => {
+        const [row] = await query<{ indexdef: string }>(`SELECT indexdef FROM pg_indexes WHERE indexname = 'orders_status_created_idx'`);
+        expect(row!.indexdef).toMatch(/\(status, created_at( DESC)?\)/);
+      });
+  - id: sqlp-partial
+    variants: [{"orders":"purchases"},{"orders":"sales"}]
+    order: 5
+    type: code
+    language: sql
+    title: Частковий індекс
+    difficulty: 3
+    prompt: |
+      Менеджер дивиться лише **нові** замовлення клієнта: `SELECT id FROM orders WHERE status = 'new' AND customer_id = 1001`.
+      Створіть **частковий** індекс `orders_new_customer_idx` на `customer_id` лише для рядків зі статусом `new`.
+    setup: *bigorders
+    starter: |
+      CREATE INDEX orders_new_customer_idx ON orders (customer_id);
+    solution: |
+      CREATE INDEX orders_new_customer_idx ON orders (customer_id) WHERE status = 'new';
+    tests: |
+      import { explain, query, run } from 'learn:sql';
+
+      beforeAll(async () => {
+        await run();
+      });
+
+      test('індекс частковий', async () => {
+        const [row] = await query<{ indexdef: string }>(`SELECT indexdef FROM pg_indexes WHERE indexname = 'orders_new_customer_idx'`);
+        expect(row!.indexdef).toMatch(/WHERE \(status = 'new'::text\)/);
+      });
+      test('і використовується', async () => {
+        expect(await explain(`SELECT id FROM orders WHERE status = 'new' AND customer_id = 1001`)).toContain('orders_new_customer_idx');
+      });
+      test('він значно менший за повний', async () => {
+        await query(`CREATE INDEX full_customer_idx ON orders (customer_id)`);
+        const rows = await query<{ name: string; size: number }>(
+          `SELECT relname AS name, pg_relation_size(oid)::int AS size FROM pg_class WHERE relname IN ('orders_new_customer_idx', 'full_customer_idx')`,
+        );
+        const size = Object.fromEntries(rows.map((r) => [r.name, r.size]));
+        expect(size.orders_new_customer_idx).toBeLessThan(size.full_customer_idx / 5);
+      });
+  - id: sqlp-n-plus-one
+    order: 6
+    type: quiz
+    title: N+1
+    difficulty: 3
+    prompt: "Сторінка показує 50 постів з іменами авторів. ORM робить 1 запит за постами і ще 50 запитів за авторами. Як це виправити? (кілька відповідей)"
+    options:
+      - Один запит з JOIN posts і users
+      - Другий запит за всіма авторами одразу через WHERE id IN (...)
+      - Додати індекс на posts.title
+      - Кешувати кожного автора окремим запитом
+    answer: [0, 1]
+  - id: sqlp-upsert
+    variants: [{"inventory":"stock"},{"inventory":"warehouse"}]
+    order: 7
+    type: code
+    language: sql
+    title: Upsert залишків
+    difficulty: 3
+    prompt: |
+      Прийшла поставка: `TEA-1` — 5 шт., `NEW-9` — 3 шт. (такого артикулу ще немає).
+      Одним `INSERT ... ON CONFLICT` додайте кількість до наявного залишку або створіть новий рядок. Поверніть `sku` і `stock`.
+    setup: |
+      CREATE TABLE inventory (sku text PRIMARY KEY, stock int NOT NULL CHECK (stock >= 0));
+      INSERT INTO inventory VALUES ('TEA-1', 10), ('COF-2', 4);
+    starter: |
+      INSERT INTO inventory (sku, stock) VALUES ('TEA-1', 5), ('NEW-9', 3)
+      RETURNING sku, stock;
+    solution: |
+      INSERT INTO inventory (sku, stock) VALUES ('TEA-1', 5), ('NEW-9', 3)
+      ON CONFLICT (sku) DO UPDATE SET stock = inventory.stock + EXCLUDED.stock
+      RETURNING sku, stock;
+    tests: |
+      import { query, run } from 'learn:sql';
+
+      test('залишки після поставки', async () => {
+        const returned = await run<{ sku: string; stock: number }>();
+        expect([...returned].sort((a, b) => a.sku.localeCompare(b.sku))).toEqual([
+          { sku: 'NEW-9', stock: 3 },
+          { sku: 'TEA-1', stock: 15 },
+        ]);
+        expect(await query(`SELECT sku, stock FROM inventory ORDER BY sku`)).toEqual([
+          { sku: 'COF-2', stock: 4 },
+          { sku: 'NEW-9', stock: 3 },
+          { sku: 'TEA-1', stock: 15 },
+        ]);
+      });
+  - id: sqlp-keyset
+    variants: [{"orders":"purchases"},{"orders":"sales"}]
+    order: 8
+    type: code
+    language: sql
+    title: Keyset-пагінація
+    difficulty: 4
+    prompt: |
+      Стрічка замовлень клієнта 42 від нових до старих. Остання показана позиція — замовлення `id = 20041`,
+      `created_at = '2026-04-08 10:07:00+00'`. Виведіть `id` наступних 3 замовлень **без OFFSET**,
+      порівнюючи пару `(created_at, id)`.
+    setup: *bigorders
+    starter: |
+      SELECT id FROM orders
+      WHERE customer_id = 42
+      ORDER BY created_at DESC, id DESC
+      LIMIT 3 OFFSET 3;
+    solution: |
+      SELECT id FROM orders
+      WHERE customer_id = 42
+        AND (created_at, id) < (timestamptz '2026-04-08 10:07:00+00', 20041)
+      ORDER BY created_at DESC, id DESC
+      LIMIT 3;
+    tests: |
+      import { run, source } from 'learn:sql';
+
+      test('наступна сторінка', async () => {
+        const rows = await run<{ id: number }>();
+        expect(rows.map((r) => r.id)).toEqual([18041, 16041, 14041]);
+      });
+      test('без OFFSET', () => {
+        expect(source()).not.toMatch(/\bOFFSET\b/i);
+      });
+  - id: sqlp-atomic-update
+    variants: [{"accounts":"wallets"},{"accounts":"balances"}]
+    order: 9
+    type: code
+    language: sql
+    title: Списання без гонки
+    difficulty: 4
+    required: true
+    prompt: |
+      Одним атомарним запитом спишіть 100 з рахунку `id = 1`, **лише якщо** коштів достатньо, і поверніть новий `balance`.
+      Якщо коштів не вистачає — запит нічого не змінює і повертає порожній результат. Ніяких окремих SELECT.
+    setup: |
+      CREATE TABLE accounts (id int PRIMARY KEY, balance int NOT NULL);
+      INSERT INTO accounts VALUES (1, 150), (2, 1000);
+    starter: |
+      UPDATE accounts SET balance = balance - 100
+      WHERE id = 1
+      RETURNING balance;
+    solution: |
+      UPDATE accounts SET balance = balance - 100
+      WHERE id = 1 AND balance >= 100
+      RETURNING balance;
+    tests: |
+      import { query, run } from 'learn:sql';
+
+      test('перше списання проходить, друге — ні', async () => {
+        expect(await run()).toEqual([{ balance: 50 }]);
+        expect(await run()).toEqual([]);
+        expect(await query(`SELECT balance FROM accounts WHERE id = 1`)).toEqual([{ balance: 50 }]);
+      });
+      test('інші рахунки не змінено', async () => {
+        expect(await query(`SELECT balance FROM accounts WHERE id = 2`)).toEqual([{ balance: 1000 }]);
+      });
+  - id: sqlp-in-project
+    order: 10
+    type: open
+    title: Повільні запити у своєму проєкті
+    difficulty: 4
+    prompt: Знайдіть 2–3 найчастіші або найповільніші запити свого проєкту.
+    checklist:
+      - Подивився EXPLAIN ANALYZE і прибрав зайвий Seq Scan або Sort
+      - Перевірив, що всі зовнішні ключі мають індекси
+      - Знайшов і прибрав хоча б одну N+1 або гонку «прочитав-перевірив-записав»

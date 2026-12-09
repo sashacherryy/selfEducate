@@ -1,0 +1,513 @@
+id: web-a11y
+title: Доступність вебінтерфейсів
+level: junior
+area: frontend
+summary: Принципи POUR і WCAG, семантика замість ARIA, доступні назви, клавіатура й видимий фокус, контраст і масштаб, ARIA-стани, діалоги й розкривні панелі, prefers-reduced-motion, ручна й автоматична перевірка.
+prerequisites: [html-forms, css-basics]
+tags: [a11y, html]
+estimatedHours: 3
+cheatsheet:
+  - "Спершу нативний HTML (button, a, input, dialog); ARIA — лише коли його немає."
+  - "Кожен інтерактивний елемент: роль + доступна назва + стан."
+  - "Іконка без тексту — `aria-label` або текст у `.sr-only`."
+  - "Усе працює з клавіатури, фокус видно, `tabindex` лише 0 або -1."
+  - "Контраст: 4.5:1 для тексту, 3:1 для великого тексту й меж контролів."
+  - "Діалог: фокус усередину, пастка Tab, Escape, повернення фокусу на кнопку."
+  - "Зміни без фокусу оголошуйте через `role=\"status\"`; анімації вимикайте за `prefers-reduced-motion`."
+cards:
+  - q: Що каже перше правило ARIA?
+    a: Якщо є нативний HTML-елемент із потрібною семантикою й поведінкою, використовуйте його замість ролі ARIA на div.
+  - q: Звідки береться доступна назва кнопки-іконки?
+    a: З aria-labelledby, aria-label або тексту всередині (зокрема прихованого класом sr-only); сама іконка має бути aria-hidden.
+  - q: Чим tabindex="0" відрізняється від tabindex="-1"?
+    a: 0 додає елемент у порядок табуляції, -1 дозволяє фокусувати його лише програмно (focus()).
+  - q: Який мінімальний контраст звичайного тексту за WCAG AA?
+    a: 4.5:1 до фону; для великого тексту й меж елементів керування — 3:1.
+  - q: Що має статися після закриття модального діалогу?
+    a: Фокус повертається на елемент, який його відкрив, щоб людина продовжила з того самого місця.
+  - q: Чому автоматичні перевірки (axe, Lighthouse) не замінюють ручну?
+    a: Вони ловлять технічні порушення (контраст, alt, підписи), але не оцінюють логіку фокусу, зрозумілість текстів і зручність сценарію.
+tasks:
+  - id: a11y-native-quiz
+    order: 1
+    type: quiz
+    title: Кнопка «Купити»
+    difficulty: 1
+    required: true
+    prompt: Потрібна кнопка «Купити», що додає товар у кошик без переходу на іншу сторінку. Що найкраще?
+    options:
+      - "<div class=\"btn\" onclick=\"buy()\">Купити</div>"
+      - "<div role=\"button\" tabindex=\"0\" onclick=\"buy()\">Купити</div>"
+      - "<button type=\"button\" onclick=\"buy()\">Купити</button>"
+      - "<a href=\"#\" onclick=\"buy()\">Купити</a>"
+    answer: [2]
+    explanation: Нативна кнопка сама фокусується, натискається Enter і Space та оголошується як кнопка. Div з role="button" потребує все це вручну, а посилання означає перехід.
+  - id: a11y-names
+    variants: [{"Пошук по сайту":"Пошук товарів","Умови доставки":"Як ми доставляємо"},{"Пошук по сайту":"Знайти статтю","Умови доставки":"Доставка й оплата"}]
+    order: 2
+    type: code
+    language: html
+    title: Назви для кнопок, полів і посилань
+    difficulty: 1
+    required: true
+    prompt: |
+      Скринрідер читає цю шапку як «кнопка», «поле пошуку», «посилання тут» і «map.png». Дайте кожному елементу доступну назву:
+      - кнопка з хрестиком — назва «Закрити», а сама іконка `svg` прихована від скринрідера (`aria-hidden="true"`);
+      - поле пошуку — назва «Пошук по сайту» через `label` (можна візуально приховати класом `sr-only`) або `aria-label`, не через placeholder;
+      - посилання — змістовний текст «Умови доставки» замість «тут»;
+      - зображення схеми — змістовний `alt` (не порожній, без «.png»).
+    starter: |
+      <header>
+        <button type="button" class="close"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor"/></svg></button>
+        <input type="search" placeholder="Пошук по сайту">
+      </header>
+      <p>Про умови доставки читайте <a href="/delivery">тут</a>.</p>
+      <img src="map.png">
+    solution: |
+      <header>
+        <button type="button" class="close" aria-label="Закрити"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor"/></svg></button>
+        <label for="site-search" class="sr-only">Пошук по сайту</label>
+        <input id="site-search" type="search" placeholder="Пошук по сайту">
+      </header>
+      <p>Перед замовленням перегляньте <a href="/delivery">Умови доставки</a>.</p>
+      <img src="map.png" alt="Схема проїзду до пункту видачі від станції метро">
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      test('кнопка «Закрити» з прихованою іконкою', () => {
+        const button = screen.getByRole('button', { name: 'Закрити' });
+        expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+      });
+      test('поле пошуку має справжню назву', () => {
+        const input = screen.getByRole('searchbox', { name: 'Пошук по сайту' }) as HTMLInputElement;
+        const named = (input.labels?.length ?? 0) > 0 || input.hasAttribute('aria-label') || input.hasAttribute('aria-labelledby');
+        expect(named).toBe(true);
+      });
+      test('змістовний текст посилання', () => {
+        expect(screen.getByRole('link', { name: 'Умови доставки' })).toHaveAttribute('href', '/delivery');
+        expect(screen.queryByRole('link', { name: 'тут' })).toBeNull();
+      });
+      test('alt у зображення', () => {
+        const alt = (page.root.querySelector('img')!.getAttribute('alt') ?? '').trim();
+        expect(alt.length).toBeGreaterThan(5);
+        expect(alt).not.toContain('.png');
+      });
+  - id: a11y-contrast
+    variants: [{"contrastRatio":"contrastOf","passesAA":"meetsAA"},{"contrastRatio":"colorContrast","passesAA":"isReadable"}]
+    order: 3
+    type: code
+    language: ts
+    title: Калькулятор контрасту
+    difficulty: 2
+    prompt: |
+      Реалізуйте перевірку контрасту за WCAG:
+      - `contrastRatio(a, b)` — контраст двох кольорів у форматі `#rrggbb` або `#rgb`, округлений до 2 знаків. Порядок аргументів неважливий.
+        Відносна яскравість: канал `c = значення / 255`, лінеаризація `c ≤ 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4`,
+        `L = 0.2126·R + 0.7152·G + 0.0722·B`. Контраст = `(L світлішого + 0.05) / (L темнішого + 0.05)`.
+      - `passesAA(fg, bg, large = false)` — чи проходить рівень AA: 4.5 для звичайного тексту, 3 для великого.
+    starter: |
+      export function contrastRatio(a: string, b: string): number {
+        return 1;
+      }
+
+      export function passesAA(fg: string, bg: string, large = false): boolean {
+        return true;
+      }
+    solution: |
+      function channels(hex: string): number[] {
+        let h = hex.replace('#', '');
+        if (h.length === 3) h = [...h].map((c) => c + c).join('');
+        return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+      }
+
+      function luminance(hex: string): number {
+        const [r, g, b] = channels(hex).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      }
+
+      export function contrastRatio(a: string, b: string): number {
+        const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+        return Math.round(((hi! + 0.05) / (lo! + 0.05)) * 100) / 100;
+      }
+
+      export function passesAA(fg: string, bg: string, large = false): boolean {
+        return contrastRatio(fg, bg) >= (large ? 3 : 4.5);
+      }
+    tests: |
+      import { contrastRatio, passesAA } from './solution';
+
+      test('чорне на білому — 21:1, однакові кольори — 1:1', () => {
+        expect(contrastRatio('#000000', '#ffffff')).toBe(21);
+        expect(contrastRatio('#ffffff', '#000')).toBe(21);
+        expect(contrastRatio('#1d4ed8', '#1d4ed8')).toBe(1);
+      });
+      test('сірі на межі AA', () => {
+        expect(contrastRatio('#767676', '#ffffff')).toBeCloseTo(4.54, 2);
+        expect(contrastRatio('#777777', '#ffffff')).toBeCloseTo(4.48, 2);
+      });
+      test('рівень AA для звичайного тексту', () => {
+        expect(passesAA('#767676', '#ffffff')).toBe(true);
+        expect(passesAA('#777777', '#ffffff')).toBe(false);
+        expect(passesAA('#ffffff', '#1d4ed8')).toBe(true);
+      });
+      test('рівень AA для великого тексту', () => {
+        expect(passesAA('#949494', '#ffffff')).toBe(false);
+        expect(passesAA('#949494', '#ffffff', true)).toBe(true);
+        expect(passesAA('#aaaaaa', '#ffffff', true)).toBe(false);
+      });
+  - id: a11y-dialog-order
+    order: 4
+    type: order
+    title: Життєвий цикл модального діалогу
+    difficulty: 2
+    prompt: Розставте кроки доступного модального діалогу від відкриття до закриття.
+    items:
+      - Користувач натискає кнопку, що відкриває діалог
+      - Фокус переходить на перший елемент усередині діалогу
+      - Tab і Shift+Tab ходять лише по елементах діалогу
+      - Escape або кнопка «Скасувати» закриває діалог
+      - Фокус повертається на кнопку, що відкрила діалог
+  - id: a11y-native-elements
+    variants: [{"Новинки":"Хіти продажу","Купити":"У кошик"},{"Новинки":"Акції тижня","Купити":"Замовити"}]
+    order: 5
+    type: code
+    language: html
+    title: Нативні елементи замість ролей
+    difficulty: 2
+    required: true
+    prompt: |
+      Цю розмітку «полагодили» ролями ARIA на `div` і `span`, але клавіатура й більшість поведінки не працюють. Замініть усе нативними елементами:
+      - навігація «Головне меню» — `nav` з `aria-label`, «Допомога» — справжнє посилання на `/help`;
+      - «Новинки» — заголовок `h2`;
+      - «Купити» — `button type="button"`;
+      - «Підписатися на розсилку» — прапорець `input type="checkbox"` з підписом.
+      У результаті не має лишитися жодного атрибута `role` чи `onclick`.
+    starter: |
+      <div role="navigation" aria-label="Головне меню">
+        <span class="link" onclick="location.href='/help'">Допомога</span>
+      </div>
+      <div role="heading" aria-level="2">Новинки</div>
+      <div role="button" tabindex="0" onclick="buy()">Купити</div>
+      <div role="checkbox" aria-checked="false" tabindex="0">Підписатися на розсилку</div>
+    solution: |
+      <nav aria-label="Головне меню">
+        <a href="/help">Допомога</a>
+      </nav>
+      <h2>Новинки</h2>
+      <button type="button">Купити</button>
+      <label><input type="checkbox" name="newsletter"> Підписатися на розсилку</label>
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      test('навігація і посилання', () => {
+        expect(screen.getByRole('navigation', { name: 'Головне меню' }).tagName).toBe('NAV');
+        const link = screen.getByRole('link', { name: 'Допомога' });
+        expect([link.tagName, link.getAttribute('href')]).toEqual(['A', '/help']);
+      });
+      test('заголовок другого рівня', () => {
+        expect(screen.getByRole('heading', { level: 2, name: 'Новинки' }).tagName).toBe('H2');
+      });
+      test('кнопка і прапорець', () => {
+        const button = screen.getByRole('button', { name: 'Купити' });
+        expect([button.tagName, button.getAttribute('type')]).toEqual(['BUTTON', 'button']);
+        const box = screen.getByRole('checkbox', { name: 'Підписатися на розсилку' }) as HTMLInputElement;
+        expect([box.tagName, box.type]).toEqual(['INPUT', 'checkbox']);
+      });
+      test('жодних role і onclick', () => {
+        expect(page.root.querySelectorAll('[role], [onclick]')).toHaveLength(0);
+      });
+  - id: a11y-aria-quiz
+    order: 6
+    type: quiz
+    title: Доречна ARIA
+    difficulty: 3
+    prompt: Які використання ARIA правильні? (кілька відповідей)
+    options:
+      - "aria-expanded=\"true\" на кнопці, що розгорнула панель FAQ"
+      - "aria-label=\"Банер\" на звичайному div без ролі"
+      - "role=\"status\" на блоці, куди пишеться «Додано в кошик»"
+      - "role=\"button\" на елементі <button>"
+      - "aria-hidden=\"true\" на кнопці «Закрити», яка отримує фокус"
+    answer: [0, 2]
+    explanation: aria-expanded передає стан, role="status" оголошує зміни без перенесення фокусу. aria-label на div без ролі ігнорується, role на button зайвий, а aria-hidden на фокусованому елементі створює «невидиму» кнопку.
+  - id: a11y-disclosure
+    variants: [{"setupDisclosure":"initDisclosure"},{"setupDisclosure":"bindToggle"}]
+    order: 7
+    type: code
+    language: dom
+    title: Розкривна відповідь FAQ
+    difficulty: 3
+    required: true
+    prompt: |
+      Напишіть `setupDisclosure(button)` для кнопки з `aria-expanded` і `aria-controls` (id панелі):
+      - клік перемикає панель: `aria-expanded` стає `"true"`/`"false"`, а панель — видимою чи прихованою (атрибут `hidden`);
+      - Escape, натиснутий будь-де всередині відкритої панелі, закриває її й повертає фокус на кнопку.
+      Розмітка вже на сторінці.
+    setup: |
+      <div class="faq">
+        <h3><button type="button" aria-expanded="false" aria-controls="faq-1">Як оплатити замовлення?</button></h3>
+        <div id="faq-1" hidden>
+          <p>Карткою на сайті або під час отримання.</p>
+          <a href="#pay">Детальніше про оплату</a>
+        </div>
+      </div>
+    starter: |
+      export function setupDisclosure(button: HTMLButtonElement): void {
+        button.addEventListener('click', () => {
+          document.getElementById(button.getAttribute('aria-controls')!)!.hidden = false;
+        });
+      }
+    solution: |
+      export function setupDisclosure(button: HTMLButtonElement): void {
+        const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+        const setOpen = (open: boolean) => {
+          button.setAttribute('aria-expanded', String(open));
+          panel.hidden = !open;
+        };
+        button.addEventListener('click', () => setOpen(button.getAttribute('aria-expanded') !== 'true'));
+        panel.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape' || panel.hidden) return;
+          setOpen(false);
+          button.focus();
+        });
+      }
+    tests: |
+      import { fireEvent, screen } from '@testing-library/dom';
+      import { setupDisclosure } from './solution';
+
+      const button = () => document.querySelector('[aria-controls="faq-1"]') as HTMLButtonElement;
+      const panel = () => document.getElementById('faq-1')!;
+      beforeAll(() => setupDisclosure(button()));
+
+      test('клік відкриває панель', () => {
+        fireEvent.click(button());
+        expect(button()).toHaveAttribute('aria-expanded', 'true');
+        expect(panel().hidden).toBe(false);
+      });
+      test('повторний клік закриває', () => {
+        fireEvent.click(button());
+        expect(button()).toHaveAttribute('aria-expanded', 'false');
+        expect(panel().hidden).toBe(true);
+      });
+      test('Escape усередині панелі закриває і повертає фокус', () => {
+        fireEvent.click(button());
+        const link = screen.getByRole('link', { name: 'Детальніше про оплату' });
+        link.focus();
+        fireEvent.keyDown(link, { key: 'Escape' });
+        expect(panel().hidden).toBe(true);
+        expect(button()).toHaveAttribute('aria-expanded', 'false');
+        expect(document.activeElement).toBe(button());
+      });
+  - id: a11y-focus-trap
+    variants: [{"openDialog":"openModal"},{"openDialog":"showDialog"}]
+    order: 8
+    type: code
+    language: dom
+    title: Пастка фокусу в діалозі
+    difficulty: 4
+    prompt: |
+      Напишіть `openDialog(dialog, opener)`, що відкриває модальний діалог (елемент з атрибутом `hidden`) і повертає функцію `close()`:
+      - після відкриття фокус — на першому елементі, що фокусується (поля й кнопки всередині);
+      - Tab на останньому елементі переводить фокус на перший, Shift+Tab на першому — на останній (`preventDefault`);
+      - Escape або клік на кнопці з атрибутом `data-close` закриває діалог;
+      - `close()` ховає діалог, знімає всі слухачі й повертає фокус на `opener`.
+    setup: |
+      <button type="button" id="open">Видалити акаунт</button>
+      <div id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+        <h2 id="confirm-title">Видалити акаунт?</h2>
+        <label for="reason">Причина</label>
+        <input id="reason">
+        <button type="button" data-close>Скасувати</button>
+        <button type="button">Видалити назавжди</button>
+      </div>
+    starter: |
+      export function openDialog(dialog: HTMLElement, opener: HTMLElement): () => void {
+        dialog.hidden = false;
+        return () => {
+          dialog.hidden = true;
+        };
+      }
+    solution: |
+      const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+      export function openDialog(dialog: HTMLElement, opener: HTMLElement): () => void {
+        dialog.hidden = false;
+        const items = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+        items()[0]?.focus();
+
+        const onKeyDown = (event: KeyboardEvent) => {
+          if (event.key === 'Escape') return close();
+          if (event.key !== 'Tab') return;
+          const list = items();
+          const first = list[0];
+          const last = list[list.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        };
+        const onClick = (event: MouseEvent) => {
+          if ((event.target as Element).closest('[data-close]')) close();
+        };
+
+        let closed = false;
+        function close() {
+          if (closed) return;
+          closed = true;
+          dialog.removeEventListener('keydown', onKeyDown);
+          dialog.removeEventListener('click', onClick);
+          dialog.hidden = true;
+          opener.focus();
+        }
+
+        dialog.addEventListener('keydown', onKeyDown);
+        dialog.addEventListener('click', onClick);
+        return close;
+      }
+    tests: |
+      import { fireEvent, screen } from '@testing-library/dom';
+      import { openDialog } from './solution';
+
+      const dialog = () => document.getElementById('confirm')!;
+      const opener = () => document.getElementById('open')!;
+      const items = () => Array.from(dialog().querySelectorAll('input, button')) as HTMLElement[];
+
+      test('після відкриття фокус на першому полі', () => {
+        const close = openDialog(dialog(), opener());
+        expect(dialog().hidden).toBe(false);
+        expect(document.activeElement).toBe(screen.getByLabelText('Причина'));
+        close();
+      });
+      test('Tab з останнього елемента — на перший', () => {
+        const close = openDialog(dialog(), opener());
+        const list = items();
+        list[list.length - 1]!.focus();
+        fireEvent.keyDown(list[list.length - 1]!, { key: 'Tab' });
+        expect(document.activeElement).toBe(list[0]);
+        close();
+      });
+      test('Shift+Tab з першого — на останній', () => {
+        const close = openDialog(dialog(), opener());
+        const list = items();
+        fireEvent.keyDown(list[0]!, { key: 'Tab', shiftKey: true });
+        expect(document.activeElement).toBe(list[list.length - 1]);
+        close();
+      });
+      test('Escape закриває і повертає фокус', () => {
+        openDialog(dialog(), opener());
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(dialog().hidden).toBe(true);
+        expect(document.activeElement).toBe(opener());
+      });
+      test('«Скасувати» закриває, слухачі знято', () => {
+        openDialog(dialog(), opener());
+        fireEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
+        expect(dialog().hidden).toBe(true);
+        expect(document.activeElement).toBe(opener());
+        dialog().hidden = false;
+        fireEvent.keyDown(dialog(), { key: 'Escape' });
+        expect(dialog().hidden).toBe(false);
+        dialog().hidden = true;
+      });
+  - id: a11y-sr-only-motion
+    variants: [{"toast":"snackbar"},{"toast":"notice"}]
+    order: 9
+    type: code
+    language: css
+    title: Прихований текст і зменшений рух
+    difficulty: 4
+    prompt: |
+      1. Клас `.sr-only` зараз ховає текст через `display: none`, тож кнопка-іконка лишилась без назви для скринрідера.
+         Перепишіть його на візуальне приховування: `position: absolute`, розмір 1×1px, `overflow: hidden`, `clip: rect(0 0 0 0)`, `white-space: nowrap`, без padding і рамки, `margin: -1px`.
+      2. Сповіщення `.toast` виїжджає з анімацією. Для людей, які в системі ввімкнули зменшення руху (`prefers-reduced-motion: reduce`), вимкніть анімацію (`animation: none`).
+         Для решти анімація лишається.
+    setup: |
+      <button type="button" class="icon-btn">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>
+        <span class="sr-only">Видалити</span>
+      </button>
+      <div class="toast" role="status">Збережено</div>
+    starter: |
+      .sr-only {
+        display: none;
+      }
+
+      .toast {
+        animation: slide-in 300ms ease-out;
+      }
+
+      @keyframes slide-in {
+        from { transform: translateY(100%); }
+        to { transform: none; }
+      }
+    solution: |
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .toast {
+        animation: slide-in 300ms ease-out;
+      }
+
+      @keyframes slide-in {
+        from { transform: translateY(100%); }
+        to { transform: none; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .toast {
+          animation: none;
+        }
+      }
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      test('кнопка-іконка має назву з прихованого тексту', () => {
+        expect(screen.getByRole('button', { name: 'Видалити' })).toBeInTheDocument();
+      });
+      test('текст прихований лише візуально', () => {
+        const span = page.root.querySelector('.sr-only') as HTMLElement;
+        const s = getComputedStyle(span);
+        expect(s.position).toBe('absolute');
+        expect(s.overflow).toBe('hidden');
+        expect(s.whiteSpace).toBe('nowrap');
+        const r = span.getBoundingClientRect();
+        expect(r.width).toBeLessThanOrEqual(1);
+        expect(r.height).toBeLessThanOrEqual(1);
+      });
+      test('анімація вимикається за prefers-reduced-motion', () => {
+        const media = [...page.sheet!.cssRules].filter((r) => r instanceof CSSMediaRule) as CSSMediaRule[];
+        const reduce = media.find((m) => /prefers-reduced-motion:\s*reduce/.test(m.conditionText));
+        expect(reduce).toBeDefined();
+        const rule = [...reduce!.cssRules].find((r) => (r as CSSStyleRule).selectorText?.includes('.toast')) as CSSStyleRule | undefined;
+        expect(rule?.style.animationName).toBe('none');
+      });
+      test('без налаштування анімація лишається', () => {
+        expect(getComputedStyle(page.root.querySelector('.toast')!).animationName).toBe('slide-in');
+      });
+  - id: a11y-in-project
+    order: 10
+    type: open
+    title: Аудит доступності свого екрана
+    difficulty: 4
+    prompt: Оберіть ключовий сценарій свого проєкту (реєстрація, оформлення замовлення, створення запису) і перевірте його доступність.
+    checklist:
+      - Пройшов сценарій лише клавіатурою, фокус весь час видно
+      - Послухав сценарій у VoiceOver або NVDA і виправив безіменні кнопки чи поля
+      - Перевірив контраст тексту в усіх темах (≥ 4.5:1)
+      - Модальні вікна мають пастку фокусу, Escape і повернення фокусу
+      - Запустив axe або Lighthouse і виправив знайдені помилки

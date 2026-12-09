@@ -1,0 +1,475 @@
+id: html-semantics
+title: "HTML: структура і семантика"
+level: intern
+area: frontend
+summary: Скелет документа, як браузер будує DOM, заголовки й списки, семантичні області сторінки, посилання, зображення з alt, таблиці й метадані.
+prerequisites: []
+tags: [html]
+estimatedHours: 2.5
+cheatsheet:
+  - "Тег обирають за значенням вмісту, а не за виглядом."
+  - "Скелет: `<!doctype html>`, `<html lang>`, `meta charset`, `viewport`, змістовний `title`."
+  - "Області: `header`, `nav`, `main` (один), `article`, `section` із заголовком, `aside`, `footer`."
+  - "Один `h1` на сторінку, рівні заголовків не пропускають."
+  - "Посилання веде кудись (`a href`), кнопка робить дію (`button`)."
+  - "`alt` описує зміст зображення; декоративне — `alt=\"\"`."
+  - "Таблиця лише для даних: `caption`, `th` зі `scope`."
+cards:
+  - q: Навіщо атрибут lang на елементі html?
+    a: Скринрідер обирає правильну вимову, браузер — переклад і переноси, пошукова система — мову сторінки.
+  - q: Чим article відрізняється від section?
+    a: article має сенс окремо від сторінки (пост, картка товару), section — тематичний розділ сторінки зі своїм заголовком.
+  - q: Який alt у декоративного зображення і чому не можна просто прибрати атрибут?
+    a: alt="" — тоді скринрідер пропускає зображення; без атрибута він може прочитати назву файлу.
+  - q: Коли використовувати a, а коли button?
+    a: a href — перехід на іншу адресу чи якір; button — дія на цій сторінці (відкрити меню, надіслати форму).
+  - q: Що дає семантичний тег порівняно з div?
+    a: Роль у дереві доступності (навігація, основний вміст), навігацію скринрідером за областями та зрозумілу структуру для пошуковика.
+  - q: Що означає scope="col" у th?
+    a: Заголовок належить до всієї колонки; scope="row" — до рядка. Скринрідер читає його разом із кожною клітинкою.
+tasks:
+  - id: html-main-tag
+    order: 1
+    type: quiz
+    title: Тег для основного вмісту
+    difficulty: 1
+    required: true
+    prompt: Який тег позначає головний, унікальний вміст сторінки (без шапки, меню й підвалу)?
+    options: ["<section>", "<main>", "<div id=\"content\">", "<body>"]
+    answer: [1]
+    explanation: main — один на сторінку; скринрідер дозволяє перейти до нього одразу, оминаючи меню.
+  - id: html-skeleton
+    variants: [{"Блог Олени":"Нотатки Тараса"},{"Блог Олени":"Кухня Марти"}]
+    order: 2
+    type: code
+    language: html
+    title: Скелет документа
+    difficulty: 1
+    required: true
+    prompt: |
+      Перетворіть заготовку на правильний HTML-документ сайту «Блог Олени»:
+      - `<!doctype html>` і `<html lang="uk">`;
+      - у `head`: `meta charset="utf-8"`, `meta name="viewport"` з `width=device-width`, `title` «Блог Олени» і `meta name="description"` з описом довшим за 20 символів;
+      - у `body` рівно один `h1` з текстом «Блог Олени».
+    starter: |
+      <html>
+        <head></head>
+        <body>
+          <div class="title">Блог Олени</div>
+          <p>Пишу про подорожі й каву.</p>
+        </body>
+      </html>
+    solution: |
+      <!doctype html>
+      <html lang="uk">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Блог Олени</title>
+          <meta name="description" content="Особистий блог про подорожі Україною і найкращі кавʼярні.">
+        </head>
+        <body>
+          <h1>Блог Олени</h1>
+          <p>Пишу про подорожі й каву.</p>
+        </body>
+      </html>
+    tests: |
+      import page from './solution';
+      const doc = page.document;
+
+      test('doctype і мова документа', () => {
+        expect(doc.doctype?.name).toBe('html');
+        expect(doc.documentElement.getAttribute('lang')).toBe('uk');
+      });
+      test('кодування і viewport', () => {
+        expect(doc.querySelector('meta[charset]')?.getAttribute('charset')?.toLowerCase()).toBe('utf-8');
+        expect(doc.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '').toContain('width=device-width');
+      });
+      test('title і опис сторінки', () => {
+        expect(doc.title.trim()).toBe('Блог Олени');
+        expect((doc.querySelector('meta[name="description"]')?.getAttribute('content') ?? '').trim().length).toBeGreaterThan(20);
+      });
+      test('рівно один h1', () => {
+        expect(doc.querySelectorAll('h1')).toHaveLength(1);
+        expect(doc.querySelector('h1')).toHaveTextContent('Блог Олени');
+      });
+  - id: html-article-page
+    variants: [{"Як обрати каву":"Як заварити чай","2026-03-14":"2026-04-02"},{"Як обрати каву":"Як спекти хліб","2026-03-14":"2026-05-20"}]
+    order: 3
+    type: code
+    language: html
+    title: Сторінка статті
+    difficulty: 2
+    prompt: |
+      Зберіть семантичну сторінку статті «Як обрати каву»:
+      - шапка сторінки `header` з навігацією `nav`, у якій три посилання: «Головна» (`/`), «Статті» (`/articles`), «Про нас» (`/about`);
+      - `main`, а в ньому `article` з `h1` «Як обрати каву», двома абзацами і датою публікації `<time datetime="2026-03-14">`;
+      - підвал сторінки `footer` з текстом про копірайт.
+      Шапка і підвал — прямі нащадки `body`, не всередині `main`.
+    starter: |
+      <!doctype html>
+      <html lang="uk">
+        <head><meta charset="utf-8"><title>Як обрати каву</title></head>
+        <body>
+          <div>
+            <a href="/">Головна</a> <a href="/articles">Статті</a> <a href="/about">Про нас</a>
+          </div>
+          <div>
+            <b>Як обрати каву</b>
+            <div>Опубліковано 14 березня</div>
+            <div>Почніть зі свіжого обсмаження.</div>
+            <div>Меліть зерна перед заварюванням.</div>
+          </div>
+          <div>© 2026 Кавовий блог</div>
+        </body>
+      </html>
+    solution: |
+      <!doctype html>
+      <html lang="uk">
+        <head><meta charset="utf-8"><title>Як обрати каву</title></head>
+        <body>
+          <header>
+            <nav>
+              <a href="/">Головна</a> <a href="/articles">Статті</a> <a href="/about">Про нас</a>
+            </nav>
+          </header>
+          <main>
+            <article>
+              <h1>Як обрати каву</h1>
+              <p>Опубліковано <time datetime="2026-03-14">14 березня</time></p>
+              <p>Почніть зі свіжого обсмаження.</p>
+              <p>Меліть зерна перед заварюванням.</p>
+            </article>
+          </main>
+          <footer>© 2026 Кавовий блог</footer>
+        </body>
+      </html>
+    tests: |
+      import { screen, within } from '@testing-library/dom';
+      import page from './solution';
+
+      test('шапка з навігацією на три посилання', () => {
+        const header = page.root.querySelector(':scope > header');
+        expect(header).toBeTruthy();
+        const nav = within(header as HTMLElement).getByRole('navigation');
+        const links = within(nav).getAllByRole('link');
+        expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/articles', '/about']);
+      });
+      test('main → article → h1', () => {
+        const main = screen.getByRole('main');
+        const article = within(main).getByRole('article');
+        expect(within(article).getByRole('heading', { level: 1 })).toHaveTextContent('Як обрати каву');
+        expect(article.querySelectorAll('p').length).toBeGreaterThanOrEqual(2);
+      });
+      test('дата публікації машиночитна', () => {
+        const time = page.root.querySelector('article time');
+        expect(time).toHaveAttribute('datetime', '2026-03-14');
+      });
+      test('підвал сторінки поза main', () => {
+        const footer = page.root.querySelector(':scope > footer');
+        expect(footer).toHaveTextContent('2026');
+        expect(page.root.querySelector('main footer')).toBeNull();
+      });
+  - id: html-render-order
+    order: 4
+    type: order
+    title: Від HTML до пікселів
+    difficulty: 2
+    prompt: Розставте етапи, які проходить браузер, перш ніж показати сторінку.
+    items:
+      - Отримує байти HTML і декодує їх за charset
+      - Розбирає розмітку на токени
+      - Будує DOM-дерево
+      - Поєднує DOM із CSSOM у render tree
+      - Обчислює розміри й позиції (layout)
+      - Малює пікселі (paint)
+  - id: html-div-soup
+    variants: [{"Мандри":"Гори","Карпати взимку":"Сходження на Говерлу"},{"Мандри":"Вітрила","Карпати взимку":"Яхтою по Дніпру"}]
+    order: 5
+    type: code
+    language: html
+    title: Позбутися div-супу
+    difficulty: 2
+    required: true
+    prompt: |
+      Сторінку «Мандри» зверстано самими `div` з класами `header`, `menu`, `content`, `sidebar`, `footer`.
+      Замініть ці обгортки на відповідні семантичні теги (`header`, `nav`, `main`, `aside`, `footer`), зберігши текст і посилання.
+      Пост «Карпати взимку» оформіть як `article`, а його заголовок — як `h2`. Заголовок сайту «Мандри» має бути `h1`.
+    starter: |
+      <!doctype html>
+      <html lang="uk">
+        <head><meta charset="utf-8"><title>Мандри</title></head>
+        <body>
+          <div class="header"><div class="logo">Мандри</div></div>
+          <div class="menu">
+            <a href="/">Головна</a>
+            <a href="/routes">Маршрути</a>
+          </div>
+          <div class="content">
+            <div class="post">
+              <div class="post-title">Карпати взимку</div>
+              <p>Збираємо рюкзак на тиждень.</p>
+            </div>
+          </div>
+          <div class="sidebar">Популярне: Дністровський каньйон</div>
+          <div class="footer">Контакти: hello@example.com</div>
+        </body>
+      </html>
+    solution: |
+      <!doctype html>
+      <html lang="uk">
+        <head><meta charset="utf-8"><title>Мандри</title></head>
+        <body>
+          <header><h1>Мандри</h1></header>
+          <nav>
+            <a href="/">Головна</a>
+            <a href="/routes">Маршрути</a>
+          </nav>
+          <main>
+            <article>
+              <h2>Карпати взимку</h2>
+              <p>Збираємо рюкзак на тиждень.</p>
+            </article>
+          </main>
+          <aside>Популярне: Дністровський каньйон</aside>
+          <footer>Контакти: hello@example.com</footer>
+        </body>
+      </html>
+    tests: |
+      import { screen, within } from '@testing-library/dom';
+      import page from './solution';
+
+      test('немає div-обгорток з класами областей', () => {
+        for (const cls of ['header', 'menu', 'content', 'sidebar', 'footer', 'post']) {
+          expect(page.root.querySelector(`div.${cls}`)).toBeNull();
+        }
+      });
+      test('шапка з h1 і навігація з двома посиланнями', () => {
+        expect(page.root.querySelector(':scope > header h1')).toHaveTextContent('Мандри');
+        expect(within(screen.getByRole('navigation')).getAllByRole('link')).toHaveLength(2);
+      });
+      test('пост — article з h2 усередині main', () => {
+        const article = within(screen.getByRole('main')).getByRole('article');
+        expect(within(article).getByRole('heading', { level: 2 })).toHaveTextContent('Карпати взимку');
+      });
+      test('бічна панель і підвал', () => {
+        expect(screen.getByRole('complementary')).toHaveTextContent('Дністровський каньйон');
+        expect(page.root.querySelector(':scope > footer')).toHaveTextContent('hello@example.com');
+      });
+  - id: html-alt-quiz
+    order: 6
+    type: quiz
+    title: Змістовний alt
+    difficulty: 3
+    prompt: "На сторінці товару є фото кросівок і декоративна хвиляста лінія між розділами. Які варіанти правильні? (кілька відповідей)"
+    options:
+      - "Фото: alt=\"Бігові кросівки Stride, сині, вигляд збоку\""
+      - "Фото: alt=\"IMG_2041.jpg\""
+      - "Лінія: alt=\"\""
+      - "Лінія: прибрати атрибут alt зовсім"
+      - "Фото: alt=\"картинка\""
+    answer: [0, 2]
+    explanation: Alt передає зміст зображення в контексті сторінки. Декоративне зображення отримує порожній alt; без атрибута скринрідер може прочитати назву файлу.
+  - id: html-heading-outline
+    variants: [{"Курс фотографії":"Курс гончарства","Експозиція":"Глина"},{"Курс фотографії":"Курс піаніно","Експозиція":"Гами"}]
+    order: 7
+    type: code
+    language: html
+    title: Виправити структуру заголовків
+    difficulty: 3
+    prompt: |
+      На сторінці «Курс фотографії» заголовки обрано за розміром шрифту: два `h1`, після `h1` одразу `h4`, підрозділи то `h5`, то `h2`.
+      Виправте рівні так, щоб: `h1` був один («Курс фотографії»), розділи «Програма» і «Ціни» були `h2`, теми всередині програми («Експозиція», «Композиція») — `h3`.
+      Рівні не повинні перестрибувати (після `h2` не може йти `h4`). Текст заголовків не змінюйте.
+    starter: |
+      <!doctype html>
+      <html lang="uk">
+        <head><meta charset="utf-8"><title>Курс фотографії</title></head>
+        <body>
+          <h1>Курс фотографії</h1>
+          <h1>Програма</h1>
+          <h4>Експозиція</h4>
+          <p>Витримка, діафрагма, ISO.</p>
+          <h5>Композиція</h5>
+          <p>Правило третин і лінії.</p>
+          <h2>Ціни</h2>
+          <p>4 000 грн за весь курс.</p>
+        </body>
+      </html>
+    solution: |
+      <!doctype html>
+      <html lang="uk">
+        <head><meta charset="utf-8"><title>Курс фотографії</title></head>
+        <body>
+          <h1>Курс фотографії</h1>
+          <h2>Програма</h2>
+          <h3>Експозиція</h3>
+          <p>Витримка, діафрагма, ISO.</p>
+          <h3>Композиція</h3>
+          <p>Правило третин і лінії.</p>
+          <h2>Ціни</h2>
+          <p>4 000 грн за весь курс.</p>
+        </body>
+      </html>
+    tests: |
+      import page from './solution';
+
+      const outline = () =>
+        [...page.root.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((h) => ({ level: Number(h.tagName[1]), text: h.textContent!.trim() }));
+
+      test('один h1 — назва курсу', () => {
+        const h1 = outline().filter((h) => h.level === 1);
+        expect(h1).toEqual([{ level: 1, text: 'Курс фотографії' }]);
+      });
+      test('рівні не перестрибують', () => {
+        const levels = outline().map((h) => h.level);
+        for (let i = 1; i < levels.length; i++) expect(levels[i]! - levels[i - 1]!).toBeLessThanOrEqual(1);
+      });
+      test('правильні рівні розділів і тем', () => {
+        expect(outline()).toEqual([
+          { level: 1, text: 'Курс фотографії' },
+          { level: 2, text: 'Програма' },
+          { level: 3, text: 'Експозиція' },
+          { level: 3, text: 'Композиція' },
+          { level: 2, text: 'Ціни' },
+        ]);
+      });
+  - id: html-pricing-table
+    variants: [{"Тарифи хостингу":"Тарифи спортзалу","Старт":"Ранок","Про":"Вечір"},{"Тарифи хостингу":"Тарифи коворкінгу","Старт":"День","Про":"Місяць"}]
+    order: 8
+    type: code
+    language: html
+    title: Доступна таблиця тарифів
+    difficulty: 4
+    prompt: |
+      Зверстайте таблицю «Тарифи хостингу» з двома тарифами й двома показниками:
+
+      | Тариф | Ціна на місяць | Сайтів |
+      |---|---|---|
+      | Старт | 99 грн | 1 |
+      | Про | 299 грн | 10 |
+
+      Вимоги: назва таблиці в `caption`; рядок заголовків у `thead` з `th scope="col"`; дані в `tbody`, де назва тарифу — `th scope="row"`, а решта — `td`.
+    starter: |
+      <div class="table">
+        <div><b>Тарифи хостингу</b></div>
+        <div>Тариф | Ціна на місяць | Сайтів</div>
+        <div>Старт | 99 грн | 1</div>
+        <div>Про | 299 грн | 10</div>
+      </div>
+    solution: |
+      <table>
+        <caption>Тарифи хостингу</caption>
+        <thead>
+          <tr><th scope="col">Тариф</th><th scope="col">Ціна на місяць</th><th scope="col">Сайтів</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Старт</th><td>99 грн</td><td>1</td></tr>
+          <tr><th scope="row">Про</th><td>299 грн</td><td>10</td></tr>
+        </tbody>
+      </table>
+    tests: |
+      import { screen } from '@testing-library/dom';
+      import page from './solution';
+
+      test('таблиця з назвою в caption', () => {
+        expect(screen.getByRole('table', { name: 'Тарифи хостингу' })).toBeInTheDocument();
+      });
+      test('заголовки колонок у thead', () => {
+        const heads = [...page.root.querySelectorAll('thead th')];
+        expect(heads.map((th) => th.textContent!.trim())).toEqual(['Тариф', 'Ціна на місяць', 'Сайтів']);
+        expect(heads.every((th) => th.getAttribute('scope') === 'col')).toBe(true);
+      });
+      test('рядки даних із заголовком рядка', () => {
+        const rows = [...page.root.querySelectorAll('tbody tr')];
+        expect(rows).toHaveLength(2);
+        const cells = rows.map((r) => [...r.children].map((c) => `${c.tagName.toLowerCase()}:${c.textContent!.trim()}`));
+        expect(cells).toEqual([
+          ['th:Старт', 'td:99 грн', 'td:1'],
+          ['th:Про', 'td:299 грн', 'td:10'],
+        ]);
+        expect([...page.root.querySelectorAll('tbody th')].every((th) => th.getAttribute('scope') === 'row')).toBe(true);
+      });
+  - id: html-product-card
+    variants: [{"Термочашка Nord":"Рюкзак Trail","nord":"trail","Сталева термочашка на 350 мл з кришкою-поїлкою":"Туристичний рюкзак на 30 л з бічними кишенями"},{"Термочашка Nord":"Ліхтарик Beam","nord":"beam","Сталева термочашка на 350 мл з кришкою-поїлкою":"Налобний ліхтарик з трьома режимами світла"}]
+    order: 9
+    type: code
+    language: html
+    title: Картка товару і меню
+    difficulty: 4
+    prompt: |
+      Зберіть дві частини каталогу.
+      1. Головне меню: `nav` зі списком `ul` з посиланнями «Каталог» (`/catalog`) і «Доставка» (`/delivery`). Ви зараз на сторінці каталогу — позначте посилання `aria-current="page"`.
+      2. Картку товару «Термочашка Nord» як `article`:
+         - заголовок `h2` з посиланням на `/catalog/nord`;
+         - фото `img` з `src="nord.jpg"` і змістовним `alt` (не порожнім, без «.jpg», без слів «фото», «картинка», «image»);
+         - декоративна іконка `img src="spark.svg"` з порожнім `alt`;
+         - ціна в абзаці «499 грн»;
+         - кнопка `button type="button"` «Додати в кошик» (це дія, а не перехід).
+    starter: |
+      <div class="menu">
+        <span onclick="go('/catalog')">Каталог</span>
+        <span onclick="go('/delivery')">Доставка</span>
+      </div>
+      <div class="card">
+        <img src="spark.svg">
+        <img src="nord.jpg" alt="nord.jpg">
+        <div class="name">Термочашка Nord</div>
+        <div>499 грн</div>
+        <a href="#">Додати в кошик</a>
+      </div>
+    solution: |
+      <nav>
+        <ul>
+          <li><a href="/catalog" aria-current="page">Каталог</a></li>
+          <li><a href="/delivery">Доставка</a></li>
+        </ul>
+      </nav>
+      <article>
+        <img src="spark.svg" alt="">
+        <img src="nord.jpg" alt="Сталева термочашка на 350 мл з кришкою-поїлкою">
+        <h2><a href="/catalog/nord">Термочашка Nord</a></h2>
+        <p>499 грн</p>
+        <button type="button">Додати в кошик</button>
+      </article>
+    tests: |
+      import { screen, within } from '@testing-library/dom';
+      import page from './solution';
+
+      test('меню — список посилань з поточною сторінкою', () => {
+        const nav = screen.getByRole('navigation');
+        within(nav).getByRole('list');
+        expect(within(nav).getByRole('link', { name: 'Каталог' })).toHaveAttribute('aria-current', 'page');
+        expect(within(nav).getByRole('link', { name: 'Доставка' })).toHaveAttribute('href', '/delivery');
+      });
+      test('картка — article із заголовком-посиланням', () => {
+        const card = screen.getByRole('article');
+        const heading = within(card).getByRole('heading', { level: 2 });
+        expect(within(heading).getByRole('link')).toHaveAttribute('href', '/catalog/nord');
+        expect(heading).toHaveTextContent('Термочашка Nord');
+      });
+      test('змістовний alt у фото, порожній у декору', () => {
+        const photo = page.root.querySelector('img[src="nord.jpg"]')!;
+        const alt = (photo.getAttribute('alt') ?? '').trim();
+        expect(alt.length).toBeGreaterThan(5);
+        expect(alt).not.toMatch(/\.jpg|фото|картинка|image/i);
+        expect(page.root.querySelector('img[src="spark.svg"]')).toHaveAttribute('alt', '');
+      });
+      test('кнопка дії, а не посилання', () => {
+        const card = screen.getByRole('article');
+        expect(within(card).getByRole('button', { name: 'Додати в кошик' })).toHaveAttribute('type', 'button');
+        expect(within(card).queryByRole('link', { name: 'Додати в кошик' })).toBeNull();
+        expect(card).toHaveTextContent('499 грн');
+      });
+  - id: html-in-project
+    order: 10
+    type: open
+    title: Семантичний аудит сторінки
+    difficulty: 4
+    prompt: Візьміть одну сторінку свого проєкту (або улюбленого сайту) і проведіть семантичний аудит у DevTools.
+    checklist:
+      - Перевірив lang, charset, viewport і змістовний title
+      - Каркас сторінки зібрано з header, nav, main, footer; main один
+      - Структура заголовків без пропусків рівнів і з одним h1
+      - Усі зображення мають alt, декоративні — порожній
+      - Замінив щонайменше один div з onClick на button або посилання

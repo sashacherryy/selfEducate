@@ -1,0 +1,430 @@
+id: docker-compose
+title: "Docker Compose: увесь стек"
+level: junior
+area: devops
+summary: Сервіси, мережа й DNS за іменами, volumes, healthcheck і depends_on, змінні оточення та секрети, команди compose, міграції як окремий сервіс.
+prerequisites: [docker-basics]
+tags: [docker]
+estimatedHours: 2
+cheatsheet:
+  - "Сервіси бачать одне одного за іменем: `db:5432`."
+  - "`volumes: [pgdata:/var/lib/postgresql/data]` + секція `volumes:` унизу."
+  - "`healthcheck` + `depends_on: { db: { condition: service_healthy } }`."
+  - "Секрети — `${VAR}` з `.env`, а не в YAML."
+  - "`up -d --build`, `ps`, `logs api`, `exec db psql`, `down`."
+  - "`down -v` видаляє томи — і дані."
+  - "Одноразові задачі: `condition: service_completed_successfully`."
+cards:
+  - q: Яку адресу бази вказати в DATABASE_URL для сервісу api у Compose?
+    a: Імʼя сервісу бази, наприклад db:5432, а не localhost.
+  - q: Чим depends_on з condition service_healthy кращий за простий depends_on?
+    a: Чекає, поки healthcheck бази пройде, а не лише запуску контейнера.
+  - q: Що станеться з даними після docker compose down -v?
+    a: Named volumes буде видалено разом з даними бази.
+  - q: Як не тримати пароль у compose.yaml?
+    a: Використати ${POSTGRES_PASSWORD} і файл .env поруч (доданий у .gitignore) або env_file.
+  - q: Як запустити міграції перед API в Compose?
+    a: Окремий сервіс migrate, а api — depends_on migrate з condition service_completed_successfully.
+  - q: Що означає "3000:3000" у ports?
+    a: Порт хоста 3000 пробрасується в порт 3000 контейнера.
+tasks:
+  - id: dc-hostname-quiz
+    order: 1
+    type: quiz
+    title: Де база
+    difficulty: 1
+    required: true
+    prompt: "API в Compose не може підключитися до `postgres://app:secret@localhost:5432/app`. Сервіс бази називається `db`. Що виправити?"
+    options:
+      - Замінити localhost на 127.0.0.1
+      - Замінити localhost на db
+      - Додати network_mode host у db
+      - Перезапустити Docker
+    answer: [1]
+    explanation: У контейнері localhost — це сам контейнер. Інші сервіси доступні за іменами через DNS мережі Compose.
+  - id: dc-startup-order
+    order: 2
+    type: order
+    title: Що робить docker compose up
+    difficulty: 2
+    prompt: Розставте етапи запуску стеку з api, який чекає на здорову базу.
+    items:
+      - Створюється мережа проєкту
+      - Створюються named volumes
+      - Стартує контейнер db
+      - Healthcheck db переходить у healthy
+      - Стартує контейнер api
+  - id: dc-api-db
+    variants: [{"3000:3000":"8080:8080"},{"3000:3000":"4000:4000"}]
+    order: 3
+    type: code
+    language: yaml
+    title: API і база
+    difficulty: 2
+    required: true
+    prompt: |
+      Опишіть два сервіси:
+      - `db` — образ `postgres:17`, змінні `POSTGRES_USER=app`, `POSTGRES_PASSWORD=secret`, `POSTGRES_DB=app`;
+      - `api` — збирається з поточної теки (`build: .`), порт `3000:3000`, змінна `DATABASE_URL` вказує на базу **за іменем сервісу**:
+        `postgres://app:secret@db:5432/app`; залежить від `db`.
+    starter: |
+      services:
+        api:
+          image: node
+          environment:
+            DATABASE_URL: postgres://app:secret@localhost:5432/app
+    solution: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_USER: app
+            POSTGRES_PASSWORD: secret
+            POSTGRES_DB: app
+        api:
+          build: .
+          ports:
+            - "3000:3000"
+          environment:
+            DATABASE_URL: postgres://app:secret@db:5432/app
+          depends_on:
+            - db
+    tests: |
+      import { dependsOn, envOf, parseCompose } from 'learn:docker';
+
+      const { services } = parseCompose();
+
+      test('сервіс db на postgres:17', () => {
+        expect(services.db?.image).toMatch(/^postgres:17/);
+        expect(envOf(services.db!)).toMatchObject({ POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'secret', POSTGRES_DB: 'app' });
+      });
+      test('api збирається з поточної теки', () => {
+        const build = services.api?.build;
+        expect(typeof build === 'string' ? build : build?.context).toMatch(/^\.\/?$/);
+      });
+      test('порт 3000', () => {
+        expect((services.api?.ports ?? []).map(String)).toContain('3000:3000');
+      });
+      test('DATABASE_URL через імʼя сервісу', () => {
+        expect(envOf(services.api!).DATABASE_URL).toBe('postgres://app:secret@db:5432/app');
+      });
+      test('api залежить від db', () => {
+        expect(Object.keys(dependsOn(services.api!))).toContain('db');
+      });
+  - id: dc-volume
+    variants: [{"pgdata":"dbdata"},{"pgdata":"pg_volume"}]
+    order: 4
+    type: code
+    language: yaml
+    title: Дані, що не зникають
+    difficulty: 2
+    prompt: |
+      Після `docker compose down` і `up` база порожня. Додайте named volume `pgdata`, змонтований у `/var/lib/postgresql/data`,
+      і оголосіть його в секції `volumes` верхнього рівня.
+    starter: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_PASSWORD: secret
+    solution: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_PASSWORD: secret
+          volumes:
+            - pgdata:/var/lib/postgresql/data
+
+      volumes:
+        pgdata:
+    tests: |
+      import { parseCompose } from 'learn:docker';
+
+      const compose = parseCompose();
+
+      test('том змонтовано в теку даних', () => {
+        const vols = (compose.services.db?.volumes ?? []).map((v) => (typeof v === 'string' ? v : `${v.source}:${v.target}`));
+        expect(vols).toContain('pgdata:/var/lib/postgresql/data');
+      });
+      test('том оголошено', () => {
+        expect(compose.volumes && 'pgdata' in compose.volumes).toBe(true);
+      });
+  - id: dc-healthcheck
+    variants: [{"retries: 10":"retries: 5"},{"interval: 5s":"interval: 10s"}]
+    order: 5
+    type: code
+    language: yaml
+    title: Чекати на готову базу
+    difficulty: 3
+    required: true
+    prompt: |
+      API падає при старті, бо база ще ініціалізується. Додайте `db` healthcheck з `pg_isready -U postgres`
+      (`test: ["CMD-SHELL", "pg_isready -U postgres"]`, `interval`, `retries`) і зробіть так, щоб `api` чекав статусу `service_healthy`.
+    starter: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_PASSWORD: secret
+        api:
+          build: .
+          depends_on:
+            - db
+    solution: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_PASSWORD: secret
+          healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U postgres"]
+            interval: 5s
+            timeout: 3s
+            retries: 10
+        api:
+          build: .
+          depends_on:
+            db:
+              condition: service_healthy
+    tests: |
+      import { dependsOn, parseCompose } from 'learn:docker';
+
+      const { services } = parseCompose();
+
+      test('healthcheck з pg_isready', () => {
+        const hc = services.db?.healthcheck;
+        const t = Array.isArray(hc?.test) ? hc!.test.join(' ') : String(hc?.test ?? '');
+        expect(t).toMatch(/pg_isready/);
+        expect(hc?.interval).toBeDefined();
+        expect(hc?.retries).toBeGreaterThan(0);
+      });
+      test('api чекає healthy', () => {
+        expect(dependsOn(services.api!).db).toBe('service_healthy');
+      });
+  - id: dc-down-quiz
+    order: 6
+    type: quiz
+    title: Куди поділися дані
+    difficulty: 3
+    prompt: "Після якої команди дані PostgreSQL у named volume `pgdata` зникнуть?"
+    options:
+      - docker compose stop
+      - docker compose down
+      - docker compose down -v
+      - docker compose restart db
+    answer: [2]
+  - id: dc-commands
+    variants: [{"logs api":"logs worker","'api'":"'worker'"},{"logs api":"logs web","'api'":"'web'"}]
+    order: 7
+    type: code
+    language: shell
+    title: Щоденні команди
+    difficulty: 3
+    prompt: |
+      Напишіть команди по порядку:
+      1. зібрати образи й запустити весь стек у фоні;
+      2. подивитися стан сервісів;
+      3. подивитися логи сервісу `api`;
+      4. відкрити `psql` від користувача `postgres` у сервісі `db`;
+      5. зупинити стек, **зберігши** дані.
+    starter: |
+      docker compose up
+      docker compose down -v
+    solution: |
+      docker compose up -d --build
+      docker compose ps
+      docker compose logs api
+      docker compose exec db psql -U postgres
+      docker compose down
+    tests: |
+      import { commands } from 'learn:shell';
+
+      const cmds = commands().filter((c) => c.program === 'docker' && c.positional[0] === 'compose');
+      const at = (sub: string) => cmds.findIndex((c) => c.positional[1] === sub);
+      const get = (sub: string) => cmds[at(sub)];
+
+      test('up у фоні зі збіркою', () => {
+        const up = get('up');
+        expect(up && (up.has('-d') || up.has('--detach')) && up.has('--build')).toBe(true);
+      });
+      test('ps після up', () => expect(at('ps')).toBeGreaterThan(at('up')));
+      test('логи api', () => {
+        const logs = get('logs');
+        expect([...(logs?.positional ?? []), logs?.flag('-f')]).toContain('api');
+      });
+      test('psql у сервісі db', () => {
+        const exec = get('exec');
+        expect(exec?.positional.slice(2, 4)).toEqual(['db', 'psql']);
+        expect([exec?.flag('-U'), ...(exec?.positional ?? [])]).toContain('postgres');
+      });
+      test('down без видалення томів — останнім', () => {
+        const down = get('down');
+        expect(down).toBeDefined();
+        expect(down!.has('-v') || down!.has('--volumes')).toBe(false);
+        expect(at('down')).toBe(cmds.length - 1);
+      });
+  - id: dc-secrets
+    variants: [{"unless-stopped":"on-failure"},{"unless-stopped":"always"}]
+    order: 8
+    type: code
+    language: yaml
+    title: Без паролів у файлі
+    difficulty: 3
+    prompt: |
+      Приберіть пароль з compose-файлу: і в `db`, і в `api` використайте інтерполяцію `${POSTGRES_PASSWORD}` (значення прийде з `.env`).
+      Також додайте обом сервісам `restart: unless-stopped`.
+    starter: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_PASSWORD: Sup3rS3cret
+        api:
+          build: .
+          environment:
+            DATABASE_URL: postgres://postgres:Sup3rS3cret@db:5432/postgres
+    solution: |
+      services:
+        db:
+          image: postgres:17
+          restart: unless-stopped
+          environment:
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+        api:
+          build: .
+          restart: unless-stopped
+          environment:
+            DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+    tests: |
+      import { envOf, parseCompose } from 'learn:docker';
+      import text from './solution';
+
+      const { services } = parseCompose();
+      const raw = String(text);
+
+      test('пароль не записаний у файлі', () => {
+        expect(raw).not.toContain('Sup3rS3cret');
+      });
+      test('інтерполяція в обох сервісах', () => {
+        expect(envOf(services.db!).POSTGRES_PASSWORD).toBe('${POSTGRES_PASSWORD}');
+        expect(envOf(services.api!).DATABASE_URL).toBe('postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres');
+      });
+      test('перезапуск після збою', () => {
+        expect(services.db?.restart).toBe('unless-stopped');
+        expect(services.api?.restart).toBe('unless-stopped');
+      });
+  - id: dc-full-stack
+    variants: [{"pgdata":"dbdata"},{"pgdata":"pg_volume"}]
+    order: 9
+    type: code
+    language: yaml
+    title: Повний стек з міграціями
+    difficulty: 4
+    prompt: |
+      Зберіть стек із чотирьох сервісів:
+      - `db` — `postgres:17`, healthcheck з `pg_isready`, volume `pgdata`, **без** `ports` (база доступна лише всередині мережі);
+      - `migrate` — `build: ./api`, `command: npm run db:migrate`, чекає `db` у стані `service_healthy`;
+      - `api` — `build: ./api`, порт `4000:4000`, чекає `migrate` з умовою `service_completed_successfully`;
+      - `web` — `build: ./web`, порт `3000:3000`, змінна `API_URL=http://api:4000`, залежить від `api`.
+      Пароль — через `${POSTGRES_PASSWORD}`.
+    starter: |
+      services:
+        db:
+          image: postgres:17
+          ports:
+            - "5432:5432"
+        api:
+          build: ./api
+          command: sh -c "npm run db:migrate && node dist/main.js"
+          depends_on:
+            - db
+        web:
+          build: ./web
+          environment:
+            API_URL: http://localhost:4000
+    solution: |
+      services:
+        db:
+          image: postgres:17
+          environment:
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+          volumes:
+            - pgdata:/var/lib/postgresql/data
+          healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U postgres"]
+            interval: 5s
+            retries: 10
+
+        migrate:
+          build: ./api
+          command: npm run db:migrate
+          environment:
+            DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+          depends_on:
+            db:
+              condition: service_healthy
+
+        api:
+          build: ./api
+          ports:
+            - "4000:4000"
+          environment:
+            DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+          depends_on:
+            migrate:
+              condition: service_completed_successfully
+
+        web:
+          build: ./web
+          ports:
+            - "3000:3000"
+          environment:
+            API_URL: http://api:4000
+          depends_on:
+            - api
+
+      volumes:
+        pgdata:
+    tests: |
+      import { dependsOn, envOf, parseCompose } from 'learn:docker';
+
+      const compose = parseCompose();
+      const s = compose.services;
+      const cmd = (c: unknown) => (Array.isArray(c) ? c.join(' ') : String(c ?? ''));
+
+      test('чотири сервіси', () => {
+        expect(Object.keys(s).sort()).toEqual(['api', 'db', 'migrate', 'web']);
+      });
+      test('база закрита ззовні, має healthcheck і том', () => {
+        expect(s.db!.ports ?? []).toHaveLength(0);
+        expect(cmd(s.db!.healthcheck?.test)).toMatch(/pg_isready/);
+        expect((s.db!.volumes ?? []).map(String)).toContain('pgdata:/var/lib/postgresql/data');
+        expect(compose.volumes && 'pgdata' in compose.volumes).toBe(true);
+      });
+      test('міграції — окремий сервіс після здорової бази', () => {
+        expect(cmd(s.migrate!.command)).toMatch(/npm run db:migrate/);
+        expect(dependsOn(s.migrate!).db).toBe('service_healthy');
+      });
+      test('api стартує після успішних міграцій', () => {
+        expect(dependsOn(s.api!).migrate).toBe('service_completed_successfully');
+        expect((s.api!.ports ?? []).map(String)).toContain('4000:4000');
+        expect(cmd(s.api!.command)).not.toMatch(/db:migrate/);
+      });
+      test('web ходить в api за іменем сервісу', () => {
+        expect(envOf(s.web!).API_URL).toBe('http://api:4000');
+        expect(Object.keys(dependsOn(s.web!))).toContain('api');
+      });
+      test('пароль через змінну', () => {
+        expect(envOf(s.db!).POSTGRES_PASSWORD).toBe('${POSTGRES_PASSWORD}');
+      });
+  - id: dc-in-project
+    order: 10
+    type: open
+    title: Compose для свого проєкту
+    difficulty: 4
+    prompt: Додайте compose.yaml у свій проєкт.
+    checklist:
+      - git clone + docker compose up піднімає робоче оточення
+      - Секрети у .env, який не потрапляє в git
+      - База має healthcheck, а API чекає на неї через service_healthy

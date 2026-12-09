@@ -1,0 +1,407 @@
+id: zustand
+title: Zustand
+level: junior
+area: frontend
+summary: Store-хук, set/get, селектори як підписки, useShallow, persist і тестування стору без React.
+prerequisites: [react-hooks]
+tags: [zustand]
+estimatedHours: 2
+cheatsheet:
+  - "`create()((set, get) => ({ ...стан, ...дії }))` повертає хук."
+  - "`set` зливає поверхнево; для залежних оновлень — `set(s => …)`."
+  - "Компонент рендериться лише при зміні вибраного селектором значення."
+  - "Кілька полів — `useShallow`, інакше новий обʼєкт на кожен рендер."
+  - "Тестуйте через `getState()`/`setState()` без React."
+cards:
+  - q: Як Zustand вирішує, чи перерендерити компонент?
+    a: Порівнює через Object.is попереднє і нове значення селектора компонента.
+  - q: Чи зливає set вкладені обʼєкти?
+    a: Ні, лише перший рівень; вкладені треба копіювати вручну.
+  - q: Навіщо useShallow?
+    a: Щоб селектор, що повертає обʼєкт чи масив із кількох полів, не викликав рендер, коли самі поля не змінились.
+  - q: Як прочитати стан Zustand поза React?
+    a: useStore.getState(); змінити — useStore.setState() або викликати дію зі стану.
+  - q: Що робить middleware persist?
+    a: Зберігає стан у сховищі (localStorage тощо) і відновлює при завантаженні.
+tasks:
+  - id: zustand-selector-quiz
+    order: 1
+    type: quiz
+    title: Підписка через селектор
+    difficulty: 1
+    required: true
+    prompt: "Компонент викликає `const count = useCart((s) => s.items.length)`. Коли він перерендериться?"
+    options: ["При будь-якій зміні стору", "Лише коли зміниться кількість товарів", "Ніколи", "Лише при монтуванні"]
+    answer: [1]
+  - id: zustand-counter
+    variants: [{"useCounter":"useClicks"},{"useCounter":"useTally"}]
+    order: 2
+    type: code
+    language: ts
+    title: Перший стор
+    difficulty: 2
+    required: true
+    prompt: |
+      Створіть `useCounter = create<...>()((set) => ({ ... }))` зі станом `count: 0` і діями `inc()`, `dec()` (не нижче 0), `reset()`.
+    starter: |
+      import { create } from 'zustand';
+
+      type CounterState = { count: number; inc(): void; dec(): void; reset(): void };
+
+      export const useCounter = create<CounterState>()((set) => ({
+        count: 0,
+        inc: () => {},
+        dec: () => {},
+        reset: () => {},
+      }));
+    solution: |
+      import { create } from 'zustand';
+
+      type CounterState = { count: number; inc(): void; dec(): void; reset(): void };
+
+      export const useCounter = create<CounterState>()((set) => ({
+        count: 0,
+        inc: () => set((s) => ({ count: s.count + 1 })),
+        dec: () => set((s) => ({ count: Math.max(0, s.count - 1) })),
+        reset: () => set({ count: 0 }),
+      }));
+    tests: |
+      import { useCounter } from './solution';
+
+      test('inc і dec', () => {
+        const { inc, dec } = useCounter.getState();
+        inc(); inc(); dec();
+        expect(useCounter.getState().count).toBe(1);
+      });
+      test('dec не опускається нижче нуля', () => {
+        useCounter.getState().reset();
+        useCounter.getState().dec();
+        expect(useCounter.getState().count).toBe(0);
+      });
+  - id: zustand-set-merge
+    order: 3
+    type: quiz
+    title: Як зливає set
+    difficulty: 2
+    prompt: "Стан `{ user: { name: 'Ann', age: 30 }, theme: 'dark' }`. Що буде після `set({ user: { name: 'Bob' } })`?"
+    options:
+      - "{ user: { name: 'Bob', age: 30 }, theme: 'dark' }"
+      - "{ user: { name: 'Bob' }, theme: 'dark' }"
+      - "{ user: { name: 'Bob' } }"
+      - Помилка
+    answer: [1]
+    explanation: set зливає лише перший рівень — theme лишається, але user замінено повністю.
+  - id: zustand-cart
+    variants: [{"useCart":"useBasket"},{"useCart":"useBag"}]
+    order: 4
+    type: code
+    language: ts
+    title: Кошик з get()
+    difficulty: 2
+    prompt: |
+      Стор `useCart` зі станом `items: { id, price, qty }[]` і діями: `add({ id, price })` (qty+1 або новий), `remove(id)`, `clear()`, а також `total()` — сума через `get()`.
+    starter: |
+      import { create } from 'zustand';
+
+      type Item = { id: string; price: number; qty: number };
+      type Cart = { items: Item[]; add(p: { id: string; price: number }): void; remove(id: string): void; clear(): void; total(): number };
+
+      export const useCart = create<Cart>()((set, get) => ({
+        items: [],
+        add: (p) => set((s) => ({ items: [...s.items, { ...p, qty: 1 }] })),
+        remove: () => {},
+        clear: () => {},
+        total: () => 0,
+      }));
+    solution: |
+      import { create } from 'zustand';
+
+      type Item = { id: string; price: number; qty: number };
+      type Cart = { items: Item[]; add(p: { id: string; price: number }): void; remove(id: string): void; clear(): void; total(): number };
+
+      export const useCart = create<Cart>()((set, get) => ({
+        items: [],
+        add: (p) =>
+          set((s) =>
+            s.items.some((i) => i.id === p.id)
+              ? { items: s.items.map((i) => (i.id === p.id ? { ...i, qty: i.qty + 1 } : i)) }
+              : { items: [...s.items, { ...p, qty: 1 }] },
+          ),
+        remove: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
+        clear: () => set({ items: [] }),
+        total: () => get().items.reduce((sum, i) => sum + i.price * i.qty, 0),
+      }));
+    tests: |
+      import { useCart } from './solution';
+
+      test('add обʼєднує однакові товари', () => {
+        const { add } = useCart.getState();
+        add({ id: 'a', price: 10 });
+        add({ id: 'a', price: 10 });
+        add({ id: 'b', price: 3 });
+        expect(useCart.getState().items).toEqual([{ id: 'a', price: 10, qty: 2 }, { id: 'b', price: 3, qty: 1 }]);
+        expect(useCart.getState().total()).toBe(23);
+      });
+      test('remove і clear', () => {
+        useCart.getState().remove('a');
+        expect(useCart.getState().total()).toBe(3);
+        useCart.getState().clear();
+        expect(useCart.getState().items).toEqual([]);
+      });
+      test('стан незмінний між оновленнями', () => {
+        const before = useCart.getState().items;
+        useCart.getState().add({ id: 'c', price: 1 });
+        expect(useCart.getState().items).not.toBe(before);
+      });
+  - id: zustand-react
+    variants: [{"ClickButton":"PlusButton","ClickCount":"ClickTotal"},{"useClicks":"useTaps","ClickButton":"TapButton","ClickCount":"TapCount"}]
+    order: 5
+    type: code
+    language: tsx
+    title: Селектори в компонентах
+    difficulty: 3
+    required: true
+    prompt: |
+      Стор лічильника кліків уже є. Напишіть `ClickButton` (кнопка «Клік», викликає `click()`) і `ClickCount` (показує `Кліків: N`), кожен — зі своїм селектором.
+      Тест перевірить, що `ClickButton` не перерендерюється, коли змінюється лише `clicks` (лічильник рендерів у `renders.button`).
+    starter: |
+      import { create } from 'zustand';
+
+      export const useClicks = create<{ clicks: number; click(): void }>()((set) => ({
+        clicks: 0,
+        click: () => set((s) => ({ clicks: s.clicks + 1 })),
+      }));
+
+      export const renders = { button: 0 };
+
+      export function ClickButton() {
+        renders.button++;
+        const state = useClicks();
+        return <button onClick={state.click}>Клік</button>;
+      }
+
+      export function ClickCount() {
+        const state = useClicks();
+        return <p>Кліків: {state.clicks}</p>;
+      }
+
+      export const Preview = () => (
+        <>
+          <ClickButton />
+          <ClickCount />
+        </>
+      );
+    solution: |
+      import { create } from 'zustand';
+
+      export const useClicks = create<{ clicks: number; click(): void }>()((set) => ({
+        clicks: 0,
+        click: () => set((s) => ({ clicks: s.clicks + 1 })),
+      }));
+
+      export const renders = { button: 0 };
+
+      export function ClickButton() {
+        renders.button++;
+        const click = useClicks((s) => s.click);
+        return <button onClick={click}>Клік</button>;
+      }
+
+      export function ClickCount() {
+        const clicks = useClicks((s) => s.clicks);
+        return <p>Кліків: {clicks}</p>;
+      }
+
+      export const Preview = () => (
+        <>
+          <ClickButton />
+          <ClickCount />
+        </>
+      );
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { ClickButton, ClickCount, renders } from './solution';
+
+      test('рахує кліки, кнопка не перерендерюється', () => {
+        render(
+          <>
+            <ClickButton />
+            <ClickCount />
+          </>,
+        );
+        const first = renders.button;
+        fireEvent.click(screen.getByRole('button', { name: 'Клік' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Клік' }));
+        expect(screen.getByText('Кліків: 2')).toBeInTheDocument();
+        expect(renders.button).toBe(first);
+      });
+  - id: zustand-shallow
+    variants: [{"Profile":"UserCard"},{"useUser":"useAccount","Profile":"AccountCard"}]
+    order: 6
+    type: code
+    language: tsx
+    title: Кілька полів з useShallow
+    difficulty: 3
+    prompt: |
+      Компонент `Profile` показує `name` і `email` з `useUser`. Зараз селектор повертає новий обʼєкт і компонент рендериться на кожну зміну стору (навіть `lastSeen`).
+      Виправте через `useShallow` з `zustand/react/shallow`.
+    starter: |
+      import { create } from 'zustand';
+
+      export const useUser = create<{ name: string; email: string; lastSeen: number; ping(): void }>()((set) => ({
+        name: 'Ann',
+        email: 'ann@x.io',
+        lastSeen: 0,
+        ping: () => set({ lastSeen: Date.now() }),
+      }));
+
+      export const renders = { profile: 0 };
+
+      export function Profile() {
+        renders.profile++;
+        const { name, email } = useUser((s) => ({ name: s.name, email: s.email }));
+        return (
+          <p>
+            {name} ({email})
+          </p>
+        );
+      }
+    solution: |
+      import { create } from 'zustand';
+      import { useShallow } from 'zustand/react/shallow';
+
+      export const useUser = create<{ name: string; email: string; lastSeen: number; ping(): void }>()((set) => ({
+        name: 'Ann',
+        email: 'ann@x.io',
+        lastSeen: 0,
+        ping: () => set({ lastSeen: Date.now() }),
+      }));
+
+      export const renders = { profile: 0 };
+
+      export function Profile() {
+        renders.profile++;
+        const { name, email } = useUser(useShallow((s) => ({ name: s.name, email: s.email })));
+        return (
+          <p>
+            {name} ({email})
+          </p>
+        );
+      }
+    tests: |
+      import { act, render, screen } from '@testing-library/react';
+      import { Profile, renders, useUser } from './solution';
+
+      test('не рендериться при зміні lastSeen', () => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        render(<Profile />);
+        expect(screen.getByText('Ann (ann@x.io)')).toBeInTheDocument();
+        const first = renders.profile;
+        act(() => useUser.getState().ping());
+        act(() => useUser.getState().ping());
+        spy.mockRestore();
+        expect(renders.profile).toBe(first);
+      });
+      test('рендериться при зміні name', () => {
+        render(<Profile />);
+        act(() => useUser.setState({ name: 'Bob' }));
+        expect(screen.getByText('Bob (ann@x.io)')).toBeInTheDocument();
+      });
+  - id: zustand-vs-redux
+    order: 7
+    type: quiz
+    title: Вибір інструмента
+    difficulty: 3
+    prompt: Невеликий застосунок, потрібні 2–3 глобальні значення (тема, відкрита панель, кошик). Що найпростіше?
+    options: ["Redux Toolkit зі слайсами", "Zustand", "Передавати props через 6 рівнів", "Глобальна змінна window.state"]
+    answer: [1]
+  - id: zustand-persist
+    variants: [{"makeSettingsStore":"createSettingsStore"},{"makeSettingsStore":"settingsStore"}]
+    order: 8
+    type: code
+    language: ts
+    title: Збереження налаштувань (persist)
+    difficulty: 4
+    prompt: |
+      Стор налаштувань `useSettings` (`theme: 'light' | 'dark'`, `lang: 'uk' | 'en'`, дії `setTheme`, `setLang`) загорніть у `persist` з `name: 'settings'`.
+      Сховище передається параметром: експортуйте фабрику `makeSettingsStore(storage)`, де `storage` — обʼєкт з `getItem/setItem/removeItem` (використайте `createJSONStorage(() => storage)`).
+    starter: |
+      import { create } from 'zustand';
+
+      type Settings = { theme: 'light' | 'dark'; lang: 'uk' | 'en'; setTheme(t: 'light' | 'dark'): void; setLang(l: 'uk' | 'en'): void };
+
+      export function makeSettingsStore(storage: Storage) {
+        return create<Settings>()((set) => ({
+          theme: 'light',
+          lang: 'uk',
+          setTheme: (theme) => set({ theme }),
+          setLang: (lang) => set({ lang }),
+        }));
+      }
+    solution: |
+      import { create } from 'zustand';
+      import { createJSONStorage, persist } from 'zustand/middleware';
+
+      type Settings = { theme: 'light' | 'dark'; lang: 'uk' | 'en'; setTheme(t: 'light' | 'dark'): void; setLang(l: 'uk' | 'en'): void };
+
+      export function makeSettingsStore(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {
+        return create<Settings>()(
+          persist(
+            (set) => ({
+              theme: 'light',
+              lang: 'uk',
+              setTheme: (theme) => set({ theme }),
+              setLang: (lang) => set({ lang }),
+            }),
+            { name: 'settings', storage: createJSONStorage(() => storage) },
+          ),
+        );
+      }
+    tests: |
+      import { makeSettingsStore } from './solution';
+
+      const memory = () => {
+        const data = new Map<string, string>();
+        return {
+          data,
+          getItem: (k: string) => data.get(k) ?? null,
+          setItem: (k: string, v: string) => void data.set(k, v),
+          removeItem: (k: string) => void data.delete(k),
+        };
+      };
+      test('зберігає зміни у сховище під ключем settings', () => {
+        const storage = memory();
+        const store = makeSettingsStore(storage as any);
+        store.getState().setTheme('dark');
+        const saved = JSON.parse(storage.data.get('settings')!);
+        expect(saved.state.theme).toBe('dark');
+      });
+      test('відновлює стан з того самого сховища', async () => {
+        const storage = memory();
+        makeSettingsStore(storage as any).getState().setLang('en');
+        const restored = makeSettingsStore(storage as any);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(restored.getState().lang).toBe('en');
+      });
+  - id: zustand-order
+    order: 9
+    type: order
+    title: Від кліку до рендеру
+    difficulty: 4
+    prompt: Розставте, що відбувається після виклику дії `add(item)` у сторі Zustand.
+    items:
+      - Дія викликає set((s) => …)
+      - Zustand зливає новий частковий стан із поточним
+      - Викликаються всі підписки стору
+      - Кожна підписка порівнює значення свого селектора через Object.is
+      - Перерендерюються лише компоненти зі зміненим значенням
+  - id: zustand-in-project
+    order: 10
+    type: open
+    title: Zustand у своєму проєкті
+    difficulty: 4
+    prompt: Спробуйте Zustand у реальному або навчальному проєкті.
+    checklist:
+      - Виніс один шматок спільного стану (тема, кошик чи панель) у стор Zustand
+      - Усі компоненти читають стор через селектори, кілька полів — через useShallow
+      - Написав тест логіки стору без React через getState()

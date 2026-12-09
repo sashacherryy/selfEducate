@@ -1,0 +1,340 @@
+id: docker-basics
+title: "Docker: образи й контейнери"
+level: junior
+area: devops
+summary: Образ і контейнер, команди docker, Dockerfile, шари і кеш, .dockerignore, non-root і multi-stage збірка для Node.
+prerequisites: []
+tags: [docker]
+estimatedHours: 3
+cheatsheet:
+  - "`docker build -t name:tag .` → образ; `docker run` → контейнер."
+  - "`docker run -d --name web -p 8080:80 nginx:1.27-alpine`."
+  - "`-v pgdata:/var/lib/postgresql/data` — дані переживуть контейнер."
+  - "Порядок: FROM → WORKDIR → COPY package*.json → RUN npm ci → COPY . . → CMD."
+  - "CMD у JSON-формі: `[\"node\", \"dist/main.js\"]`."
+  - "Безпека: фіксований тег, `USER node`, `.dockerignore`."
+  - "Multi-stage: `FROM ... AS build`, потім `COPY --from=build`."
+cards:
+  - q: Чим образ відрізняється від контейнера?
+    a: Образ — незмінний шаблон із шарів; контейнер — запущений з образу процес зі своїм шаром запису.
+  - q: Чому COPY package*.json і npm ci ставлять перед COPY . .?
+    a: Щоб шар із залежностями брався з кешу, поки не змінився lock-файл, навіть якщо змінився код.
+  - q: Що означає -p 8080:80?
+    a: Порт 8080 на хості пробрасується в порт 80 контейнера.
+  - q: Навіщо multi-stage збірка?
+    a: Збирати в одному етапі з devDependencies, а у фінальний образ копіювати лише результат — менший і безпечніший образ.
+  - q: Чому CMD краще писати в JSON-формі?
+    a: Процес запускається без shell і отримує сигнали (SIGTERM) напряму, тож коректно завершується.
+  - q: Що покласти в .dockerignore для Node?
+    a: node_modules, .git, .env*, dist, логи — усе, що не потрібно або небезпечно копіювати в образ.
+tasks:
+  - id: dk-image-quiz
+    order: 1
+    type: quiz
+    title: Образ чи контейнер
+    difficulty: 1
+    required: true
+    prompt: Ви запустили `docker run` двічі з одного образу і в першому контейнері створили файл. Чи побачить його другий контейнер?
+    options:
+      - Так, бо образ спільний
+      - Ні, кожен контейнер має власний шар запису поверх незмінного образу
+      - Так, якщо контейнери запущені з однаковим --name
+      - Лише після docker commit
+    answer: [1]
+  - id: dk-lifecycle
+    order: 2
+    type: order
+    title: Від Dockerfile до працюючого сервісу
+    difficulty: 1
+    prompt: Розставте кроки в типовому порядку.
+    items:
+      - Написати Dockerfile
+      - docker build -t api:1.0 .
+      - docker run -d --name api -p 3000:3000 api:1.0
+      - docker ps — переконатися, що контейнер працює
+      - docker logs api — подивитися вивід
+      - docker stop api
+  - id: dk-run-nginx
+    variants: [{"8080":"8081","web":"site"},{"8080":"3000","web":"frontend"}]
+    order: 3
+    type: code
+    language: shell
+    title: Запустити nginx
+    difficulty: 2
+    required: true
+    prompt: |
+      Запустіть контейнер з образу `nginx` (з конкретним тегом, наприклад `nginx:1.27-alpine`) у фоні, з імʼям `web`,
+      щоб сайт відкривався на `http://localhost:8080` (у контейнері nginx слухає порт 80).
+    starter: |
+      docker run nginx
+    solution: |
+      docker run -d --name web -p 8080:80 nginx:1.27-alpine
+    tests: |
+      import { commands, find } from 'learn:shell';
+
+      const run = find(commands(), 'docker', 'run');
+
+      test('є docker run', () => expect(run).toBeDefined());
+      test('у фоні', () => expect(run!.has('-d') || run!.has('--detach')).toBe(true));
+      test("імʼя web", () => expect(run!.flag('--name')).toBe('web'));
+      test('порт 8080 → 80', () => expect([run!.flag('-p'), run!.flag('--publish')]).toContain('8080:80'));
+      test('образ nginx з тегом', () => expect(run!.positional[1]).toMatch(/^nginx:(?!latest$)[\w.-]+$/));
+  - id: dk-first-dockerfile
+    variants: [{"3000":"8080","server.js":"index.js"},{"3000":"4000","server.js":"app.js"}]
+    order: 4
+    type: code
+    language: dockerfile
+    title: Перший Dockerfile
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть Dockerfile для Node-сервера `server.js`, що слухає порт 3000:
+      базовий образ `node` з **конкретним** тегом (не `latest`), робоча тека `/app`, залежності через `npm ci`,
+      `EXPOSE 3000`, запуск `node server.js` у JSON-формі CMD.
+    starter: |
+      FROM node
+      COPY . .
+      RUN npm install
+      CMD node server.js
+    solution: |
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY package.json package-lock.json ./
+      RUN npm ci
+      COPY . .
+      EXPOSE 3000
+      CMD ["node", "server.js"]
+    tests: |
+      import { parseDockerfile } from 'learn:docker';
+
+      const df = parseDockerfile();
+
+      test('базовий образ node з фіксованим тегом', () => {
+        expect(df.final.from).toMatch(/^node:(?!latest$)[\w.-]+$/);
+      });
+      test('WORKDIR /app', () => {
+        expect(df.last('WORKDIR')?.args).toBe('/app');
+      });
+      test('npm ci', () => {
+        expect(df.all('RUN').some((r) => /\bnpm ci\b/.test(r.args))).toBe(true);
+      });
+      test('EXPOSE 3000', () => {
+        expect(df.all('EXPOSE').map((e) => e.args)).toContain('3000');
+      });
+      test('CMD у JSON-формі', () => {
+        expect(df.last('CMD')?.json).toEqual(['node', 'server.js']);
+      });
+  - id: dk-layer-cache
+    variants: [{"server.js":"index.js"},{"server.js":"main.js"}]
+    order: 5
+    type: code
+    language: dockerfile
+    title: Шари і кеш
+    difficulty: 2
+    prompt: |
+      Кожна правка в коді змушує заново встановлювати всі залежності — збірка йде 3 хвилини.
+      Переставте інструкції: спочатку скопіюйте лише `package.json` і `package-lock.json`, встановіть залежності `npm ci`, і лише потім копіюйте решту коду.
+    starter: |
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY . .
+      RUN npm install
+      CMD ["node", "server.js"]
+    solution: |
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY package.json package-lock.json ./
+      RUN npm ci
+      COPY . .
+      CMD ["node", "server.js"]
+    tests: |
+      import { parseDockerfile } from 'learn:docker';
+
+      const ins = parseDockerfile().instructions;
+      const idx = (pred: (i: (typeof ins)[number]) => boolean) => ins.findIndex(pred);
+      const copyManifests = idx((i) => i.cmd === 'COPY' && /package/.test(i.args) && !/^\.\s/.test(i.args));
+      const install = idx((i) => i.cmd === 'RUN' && /\bnpm ci\b/.test(i.args));
+      const copyAll = idx((i) => i.cmd === 'COPY' && /^\.\s+\.\/?$/.test(i.args));
+
+      test('спочатку копіюються маніфести', () => expect(copyManifests).toBeGreaterThanOrEqual(0));
+      test('npm ci після маніфестів', () => expect(install).toBeGreaterThan(copyManifests));
+      test('код копіюється після встановлення залежностей', () => expect(copyAll).toBeGreaterThan(install));
+      test('npm install не використовується', () => {
+        expect(ins.some((i) => i.cmd === 'RUN' && /npm (install|i)\b/.test(i.args))).toBe(false);
+      });
+  - id: dk-dockerignore-quiz
+    order: 6
+    type: quiz
+    title: Навіщо .dockerignore
+    difficulty: 3
+    prompt: "Чому `node_modules` і `.env` додають у `.dockerignore`? (кілька відповідей)"
+    options:
+      - Локальні node_modules можуть бути зібрані під іншу ОС і перезапишуть встановлені в образі
+      - Секрети з .env потраплять у шар образу і в registry
+      - Docker не вміє копіювати теки з крапкою
+      - Менший контекст збірки — швидший build і кращий кеш
+    answer: [0, 1, 3]
+  - id: dk-run-postgres
+    variants: [{"pgdata":"dbdata","5432:5432":"5433:5432"},{"pgdata":"pg_volume"}]
+    order: 7
+    type: code
+    language: shell
+    title: PostgreSQL з volume
+    difficulty: 3
+    prompt: |
+      Запустіть PostgreSQL 17 у фоні з імʼям `db`: пароль через змінну `POSTGRES_PASSWORD`, порт 5432 на хості,
+      дані — у named volume `pgdata`, змонтованому в `/var/lib/postgresql/data`. Другою командою подивіться логи контейнера.
+    starter: |
+      docker run postgres
+    solution: |
+      docker run -d --name db -e POSTGRES_PASSWORD=secret -v pgdata:/var/lib/postgresql/data -p 5432:5432 postgres:17
+      docker logs db
+    tests: |
+      import { commands, find } from 'learn:shell';
+
+      const cmds = commands();
+      const run = find(cmds, 'docker', 'run');
+      const values = (flag: string, long: string) => [...(run?.flags[flag] ?? []), ...(run?.flags[long] ?? [])];
+
+      test('у фоні з імʼям db', () => {
+        expect(run!.has('-d') || run!.has('--detach')).toBe(true);
+        expect(run!.flag('--name')).toBe('db');
+      });
+      test('пароль через змінну оточення', () => {
+        expect(values('-e', '--env').some((e) => /^POSTGRES_PASSWORD=.+/.test(e))).toBe(true);
+      });
+      test('named volume для даних', () => {
+        expect(values('-v', '--volume')).toContain('pgdata:/var/lib/postgresql/data');
+      });
+      test('порт і образ', () => {
+        expect(values('-p', '--publish')).toContain('5432:5432');
+        expect(run!.positional[1]).toMatch(/^postgres:17/);
+      });
+      test('логи контейнера db', () => {
+        const logs = find(cmds, 'docker', 'logs');
+        expect([logs?.positional[1], logs?.flag('-f')]).toContain('db');
+      });
+  - id: dk-non-root
+    variants: [{"server.js":"index.js"},{"server.js":"app.js"}]
+    order: 8
+    type: code
+    language: dockerfile
+    title: Продакшн-налаштування
+    difficulty: 3
+    prompt: |
+      Підготуйте образ до продакшну:
+      - `ENV NODE_ENV=production`;
+      - залежності без dev: `npm ci --omit=dev`;
+      - код копіюється з власником `node` (`COPY --chown=node:node . .`);
+      - процес працює від користувача `node` (інструкція `USER` перед `CMD`).
+    starter: |
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY package.json package-lock.json ./
+      RUN npm ci
+      COPY . .
+      CMD ["node", "server.js"]
+    solution: |
+      FROM node:22-alpine
+      ENV NODE_ENV=production
+      WORKDIR /app
+      COPY package.json package-lock.json ./
+      RUN npm ci --omit=dev
+      COPY --chown=node:node . .
+      USER node
+      CMD ["node", "server.js"]
+    tests: |
+      import { parseDockerfile } from 'learn:docker';
+
+      const df = parseDockerfile();
+      const ins = df.instructions;
+
+      test('NODE_ENV=production', () => {
+        expect(df.all('ENV').some((e) => /NODE_ENV[= ]+"?production"?/.test(e.args))).toBe(true);
+      });
+      test('без devDependencies', () => {
+        expect(df.all('RUN').some((r) => /npm ci\b.*--omit[= ]dev/.test(r.args))).toBe(true);
+      });
+      test('код належить node', () => {
+        const copy = ins.find((i) => i.cmd === 'COPY' && /^\.\s+\.\/?$/.test(i.args));
+        expect(copy?.flags.chown).toMatch(/^node(:node)?$/);
+      });
+      test('USER node перед CMD', () => {
+        const user = ins.findLastIndex((i) => i.cmd === 'USER');
+        expect(user).toBeGreaterThanOrEqual(0);
+        expect(ins[user]!.args).not.toMatch(/^(root|0)$/);
+        expect(user).toBeLessThan(ins.findLastIndex((i) => i.cmd === 'CMD'));
+      });
+  - id: dk-multi-stage
+    variants: [{"dist/main.js":"dist/server.js"},{"dist/main.js":"dist/index.js"}]
+    order: 9
+    type: code
+    language: dockerfile
+    title: Multi-stage для NestJS
+    difficulty: 4
+    required: true
+    prompt: |
+      Перепишіть на два етапи:
+      1. `build` (`FROM node:22-alpine AS build`): усі залежності, `npm run build` → тека `dist`;
+      2. фінальний етап на `node:22-alpine`: `NODE_ENV=production`, лише prod-залежності (`npm ci --omit=dev`),
+         `COPY --from=build /app/dist ./dist`, `USER node`, `CMD ["node", "dist/main.js"]`.
+      У фінальному етапі не має бути збірки.
+    starter: |
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY package*.json ./
+      RUN npm ci
+      COPY . .
+      RUN npm run build
+      CMD ["node", "dist/main.js"]
+    solution: |
+      FROM node:22-alpine AS build
+      WORKDIR /app
+      COPY package*.json ./
+      RUN npm ci
+      COPY . .
+      RUN npm run build
+
+      FROM node:22-alpine
+      ENV NODE_ENV=production
+      WORKDIR /app
+      COPY package*.json ./
+      RUN npm ci --omit=dev
+      COPY --from=build /app/dist ./dist
+      USER node
+      CMD ["node", "dist/main.js"]
+    tests: |
+      import { parseDockerfile } from 'learn:docker';
+
+      const df = parseDockerfile();
+      const final = df.final.instructions;
+
+      test('два етапи, перший — build', () => {
+        expect(df.stages.length).toBeGreaterThanOrEqual(2);
+        expect(df.stage('build')).toBeDefined();
+        expect(df.stage('build')!.instructions.some((i) => i.cmd === 'RUN' && /npm run build/.test(i.args))).toBe(true);
+      });
+      test('фінальний етап копіює dist з build', () => {
+        expect(final.some((i) => i.cmd === 'COPY' && i.flags.from === 'build' && /dist/.test(i.args))).toBe(true);
+      });
+      test('у фінальному етапі немає збірки і dev-залежностей', () => {
+        expect(final.some((i) => i.cmd === 'RUN' && /npm run build/.test(i.args))).toBe(false);
+        const installs = final.filter((i) => i.cmd === 'RUN' && /npm (ci|install)/.test(i.args));
+        expect(installs.length).toBeGreaterThan(0);
+        expect(installs.every((i) => /--omit[= ]dev/.test(i.args))).toBe(true);
+      });
+      test('production, non-root і запуск', () => {
+        expect(final.some((i) => i.cmd === 'ENV' && /NODE_ENV[= ]+"?production/.test(i.args))).toBe(true);
+        expect(final.some((i) => i.cmd === 'USER' && !/^(root|0)$/.test(i.args))).toBe(true);
+        expect(df.last('CMD')?.json).toEqual(['node', 'dist/main.js']);
+      });
+  - id: dk-in-project
+    order: 10
+    type: open
+    title: Dockerfile свого проєкту
+    difficulty: 4
+    prompt: Напишіть або перегляньте Dockerfile свого бекенду.
+    checklist:
+      - Multi-stage збірка, у фінальному образі лише dist і prod-залежності
+      - Базовий образ з фіксованим тегом, процес від USER node
+      - Є .dockerignore з node_modules, .git і .env

@@ -1,0 +1,677 @@
+id: nest-pipeline
+title: "NestJS: конвеєр запиту"
+level: junior
+area: backend
+summary: Guards, interceptors, pipes і exception filters — що, де і в якому порядку; zod-валідація, ролі, глобальна автентифікація.
+prerequisites: [nest-basics]
+tags: [nestjs]
+estimatedHours: 3
+cheatsheet:
+  - "Порядок: Middleware → Guards → Interceptors (до) → Pipes → Handler → Interceptors (після)."
+  - "Винятки з будь-якого кроку ловлять exception filters."
+  - "Guard повертає `false` → 403; кинути `UnauthorizedException` → 401."
+  - "Pipe: `safeParse` → `BadRequestException` або очищені дані."
+  - "Метадані: `SetMetadata` + `reflector.getAllAndOverride(key, [handler, class])`."
+  - "`APP_GUARD`/`APP_FILTER` у providers — глобально і з DI."
+  - "Interceptor: `next.handle().pipe(map(...), tap(...))`."
+cards:
+  - q: У якому порядку Nest виконує guards, interceptors і pipes?
+    a: Guards, потім interceptors (частина «до»), потім pipes, обробник, і знову interceptors (частина «після»).
+  - q: Який статус поверне Nest, якщо guard повернув false?
+    a: 403 Forbidden.
+  - q: Де валідувати тіло запиту в Nest?
+    a: У pipe, наприклад ZodValidationPipe на @Body(); сервіс отримує вже перевірені дані.
+  - q: Чим APP_GUARD у providers кращий за app.useGlobalGuards(new Guard())?
+    a: Guard створюється контейнером і може інжектити залежності (сервіси, Reflector).
+  - q: Як guard дізнається, які ролі потрібні маршруту?
+    a: Читає метадані декоратора через reflector.getAllAndOverride(key, [ctx.getHandler(), ctx.getClass()]).
+  - q: Навіщо глобальний exception filter?
+    a: Єдиний формат помилок і приховування внутрішніх деталей 500 від клієнта.
+tasks:
+  - id: pipeline-where
+    order: 1
+    type: quiz
+    title: Куди покласти код
+    difficulty: 1
+    required: true
+    prompt: "Треба перевірити, що в тілі запиту `price` — додатне число, і повернути 400, якщо ні. Який шар підходить найкраще?"
+    options: ["Guard", "Pipe", "Interceptor", "Exception filter"]
+    answer: [1]
+    explanation: Pipe відповідає за валідацію й перетворення вхідних даних. Guard вирішує лише «чи можна», не «чи коректно».
+  - id: pipeline-order
+    order: 2
+    type: order
+    title: Шлях запиту
+    difficulty: 2
+    prompt: Розставте етапи обробки запиту в NestJS.
+    items:
+      - Middleware
+      - Guards
+      - Interceptors (до обробника)
+      - Pipes
+      - Обробник маршруту
+      - Interceptors (після обробника)
+  - id: pipeline-zod-pipe
+    variants: [{"ZodValidationPipe":"SchemaPipe","CreateUserSchema":"NewUserSchema"},{"ZodValidationPipe":"ValidateWithZod","CreateUserSchema":"SignupSchema"}]
+    order: 3
+    type: code
+    language: ts
+    title: ZodValidationPipe
+    difficulty: 2
+    required: true
+    prompt: |
+      Допишіть `ZodValidationPipe`: якщо `schema.safeParse(value)` неуспішний — кинути `BadRequestException({ message: 'Validation failed', errors })`,
+      де `errors` — рядки виду `"age: …"` (шлях через крапку і повідомлення zod). Якщо успішний — повернути **`result.data`** (а не сирий value).
+    starter: |
+      import { BadRequestException, Body, Controller, Module, PipeTransform, Post } from '@nestjs/common';
+      import { z, type ZodType } from 'zod';
+
+      export class ZodValidationPipe implements PipeTransform {
+        constructor(private readonly schema: ZodType) {}
+        transform(value: unknown) {
+          return value;
+        }
+      }
+
+      export const CreateUserSchema = z.object({
+        email: z.email(),
+        age: z.coerce.number().int().min(18),
+      });
+      type CreateUser = z.infer<typeof CreateUserSchema>;
+
+      @Controller('users')
+      export class UsersController {
+        @Post()
+        create(@Body(new ZodValidationPipe(CreateUserSchema)) dto: CreateUser) {
+          return { created: dto };
+        }
+      }
+
+      @Module({ controllers: [UsersController] })
+      export class UsersModule {}
+    solution: |
+      import { BadRequestException, Body, Controller, Module, PipeTransform, Post } from '@nestjs/common';
+      import { z, type ZodType } from 'zod';
+
+      export class ZodValidationPipe implements PipeTransform {
+        constructor(private readonly schema: ZodType) {}
+        transform(value: unknown) {
+          const result = this.schema.safeParse(value);
+          if (!result.success) {
+            throw new BadRequestException({
+              message: 'Validation failed',
+              errors: result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+            });
+          }
+          return result.data;
+        }
+      }
+
+      export const CreateUserSchema = z.object({
+        email: z.email(),
+        age: z.coerce.number().int().min(18),
+      });
+      type CreateUser = z.infer<typeof CreateUserSchema>;
+
+      @Controller('users')
+      export class UsersController {
+        @Post()
+        create(@Body(new ZodValidationPipe(CreateUserSchema)) dto: CreateUser) {
+          return { created: dto };
+        }
+      }
+
+      @Module({ controllers: [UsersController] })
+      export class UsersModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { UsersModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [UsersModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('валідні дані приводяться до типів схеми', async () => {
+        const res = await request(server).post('/users').send({ email: 'ann@x.io', age: '21' }).expect(201);
+        expect(res.body).toEqual({ created: { email: 'ann@x.io', age: 21 } });
+      });
+      test('зайві поля відкидаються', async () => {
+        const res = await request(server).post('/users').send({ email: 'ann@x.io', age: 30, isAdmin: true }).expect(201);
+        expect(res.body.created).not.toHaveProperty('isAdmin');
+      });
+      test('невалідні дані → 400 зі списком помилок', async () => {
+        const res = await request(server).post('/users').send({ email: 'nope', age: 12 }).expect(400);
+        expect(res.body.message).toBe('Validation failed');
+        expect(res.body.errors).toHaveLength(2);
+        expect(res.body.errors).toEqual(expect.arrayContaining([expect.stringContaining('email: '), expect.stringContaining('age: ')]));
+      });
+  - id: pipeline-api-key
+    variants: [{"ApiKeyGuard":"KeyGuard","StatsController":"MetricsController","StatsModule":"MetricsModule"},{"ApiKeyGuard":"ServiceKeyGuard"}]
+    order: 4
+    type: code
+    language: ts
+    title: Guard з API-ключем
+    difficulty: 3
+    required: true
+    prompt: |
+      `ApiKeyGuard` читає заголовок `x-api-key` і порівнює з ключем, який інжектиться токеном `'API_KEY'`.
+      - заголовка немає → `UnauthorizedException('API key required')` (401);
+      - ключ неправильний → повернути `false` (403);
+      - правильний → пропустити.
+      Guard повісьте на весь `StatsController`.
+    starter: |
+      import { CanActivate, Controller, ExecutionContext, Get, Inject, Injectable, Module, UnauthorizedException, UseGuards } from '@nestjs/common';
+
+      @Injectable()
+      export class ApiKeyGuard implements CanActivate {
+        canActivate(ctx: ExecutionContext): boolean {
+          return true;
+        }
+      }
+
+      @Controller('stats')
+      export class StatsController {
+        @Get()
+        get() {
+          return { users: 42 };
+        }
+      }
+
+      @Module({ controllers: [StatsController], providers: [{ provide: 'API_KEY', useValue: 's3cret' }] })
+      export class StatsModule {}
+    solution: |
+      import { CanActivate, Controller, ExecutionContext, Get, Inject, Injectable, Module, UnauthorizedException, UseGuards } from '@nestjs/common';
+
+      @Injectable()
+      export class ApiKeyGuard implements CanActivate {
+        constructor(@Inject('API_KEY') private readonly key: string) {}
+        canActivate(ctx: ExecutionContext): boolean {
+          const header = ctx.switchToHttp().getRequest().headers['x-api-key'];
+          if (!header) throw new UnauthorizedException('API key required');
+          return header === this.key;
+        }
+      }
+
+      @Controller('stats')
+      @UseGuards(ApiKeyGuard)
+      export class StatsController {
+        @Get()
+        get() {
+          return { users: 42 };
+        }
+      }
+
+      @Module({ controllers: [StatsController], providers: [{ provide: 'API_KEY', useValue: 's3cret' }] })
+      export class StatsModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { StatsModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [StatsModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('без ключа — 401', async () => {
+        const res = await request(server).get('/stats').expect(401);
+        expect(res.body.message).toBe('API key required');
+      });
+      test('неправильний ключ — 403', async () => {
+        await request(server).get('/stats').set('x-api-key', 'guess').expect(403);
+      });
+      test('правильний ключ — 200', async () => {
+        await request(server).get('/stats').set('x-api-key', 's3cret').expect(200, { users: 42 });
+      });
+  - id: pipeline-status-quiz
+    order: 5
+    type: quiz
+    title: 401 чи 403
+    difficulty: 3
+    prompt: Користувач з валідним токеном, але роллю `user`, відкриває `/admin`. Що має повернути сервер?
+    options: ["401 Unauthorized", "403 Forbidden", "404 Not Found", "400 Bad Request"]
+    answer: [1]
+    explanation: Сервер знає, хто це (автентифікація успішна), але доступу немає — це 403. 401 — коли особу не встановлено.
+  - id: pipeline-roles
+    variants: [{"ReportsController":"AdminController","ReportsModule":"AdminModule"},{"ROLES_KEY":"REQUIRED_ROLES","ReportsController":"BillingController","ReportsModule":"BillingModule"}]
+    order: 6
+    type: code
+    language: ts
+    title: Ролі через метадані
+    difficulty: 3
+    prompt: |
+      Реалізуйте декоратор `Roles(...roles)` (через `SetMetadata(ROLES_KEY, roles)`) і `RolesGuard`, що читає ролі через `Reflector.getAllAndOverride`
+      (спочатку метод, потім клас) і пропускає, якщо ролей не задано або `req.user.role` входить у список.
+      `AuthGuard` (вже готовий) заповнює `req.user` із заголовка `x-user: імʼя:роль`.
+    starter: |
+      import { CanActivate, Controller, ExecutionContext, Get, Injectable, Module, SetMetadata, UnauthorizedException, UseGuards } from '@nestjs/common';
+      import { Reflector } from '@nestjs/core';
+
+      export const ROLES_KEY = 'roles';
+      export const Roles = (...roles: string[]) => (target: any, key?: any, descriptor?: any) => descriptor;
+
+      @Injectable()
+      export class AuthGuard implements CanActivate {
+        canActivate(ctx: ExecutionContext) {
+          const req = ctx.switchToHttp().getRequest();
+          const raw = req.headers['x-user'];
+          if (!raw) throw new UnauthorizedException();
+          const [name, role] = String(raw).split(':');
+          req.user = { name, role };
+          return true;
+        }
+      }
+
+      @Injectable()
+      export class RolesGuard implements CanActivate {
+        canActivate(ctx: ExecutionContext) {
+          return true;
+        }
+      }
+
+      @Controller('reports')
+      @UseGuards(AuthGuard, RolesGuard)
+      @Roles('admin')
+      export class ReportsController {
+        @Get()
+        all() {
+          return ['q1', 'q2'];
+        }
+
+        @Get('summary')
+        @Roles('admin', 'manager')
+        summary() {
+          return { total: 2 };
+        }
+      }
+
+      @Module({ controllers: [ReportsController] })
+      export class ReportsModule {}
+    solution: |
+      import { CanActivate, Controller, ExecutionContext, Get, Injectable, Module, SetMetadata, UnauthorizedException, UseGuards } from '@nestjs/common';
+      import { Reflector } from '@nestjs/core';
+
+      export const ROLES_KEY = 'roles';
+      export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
+
+      @Injectable()
+      export class AuthGuard implements CanActivate {
+        canActivate(ctx: ExecutionContext) {
+          const req = ctx.switchToHttp().getRequest();
+          const raw = req.headers['x-user'];
+          if (!raw) throw new UnauthorizedException();
+          const [name, role] = String(raw).split(':');
+          req.user = { name, role };
+          return true;
+        }
+      }
+
+      @Injectable()
+      export class RolesGuard implements CanActivate {
+        constructor(private readonly reflector: Reflector) {}
+        canActivate(ctx: ExecutionContext) {
+          const roles = this.reflector.getAllAndOverride<string[] | undefined>(ROLES_KEY, [ctx.getHandler(), ctx.getClass()]);
+          if (!roles || roles.length === 0) return true;
+          const user = ctx.switchToHttp().getRequest().user;
+          return Boolean(user && roles.includes(user.role));
+        }
+      }
+
+      @Controller('reports')
+      @UseGuards(AuthGuard, RolesGuard)
+      @Roles('admin')
+      export class ReportsController {
+        @Get()
+        all() {
+          return ['q1', 'q2'];
+        }
+
+        @Get('summary')
+        @Roles('admin', 'manager')
+        summary() {
+          return { total: 2 };
+        }
+      }
+
+      @Module({ controllers: [ReportsController] })
+      export class ReportsModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { ReportsModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [ReportsModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('admin бачить усе', async () => {
+        await request(server).get('/reports').set('x-user', 'ann:admin').expect(200);
+        await request(server).get('/reports/summary').set('x-user', 'ann:admin').expect(200);
+      });
+      test('manager — лише summary (метод перекриває клас)', async () => {
+        await request(server).get('/reports/summary').set('x-user', 'bob:manager').expect(200, { total: 2 });
+        await request(server).get('/reports').set('x-user', 'bob:manager').expect(403);
+      });
+      test('user — нікуди', async () => {
+        await request(server).get('/reports/summary').set('x-user', 'eve:user').expect(403);
+      });
+      test('без користувача — 401', async () => {
+        await request(server).get('/reports').expect(401);
+      });
+  - id: pipeline-interceptor
+    variants: [{"EnvelopeInterceptor":"WrapInterceptor"},{"EnvelopeInterceptor":"ResponseEnvelope","ProductsController":"ItemsController"}]
+    order: 7
+    type: code
+    language: ts
+    title: Interceptor-обгортка
+    difficulty: 3
+    prompt: |
+      Напишіть `EnvelopeInterceptor`: відповідь обробника обгортається в `{ data }`, а у відповідь додається заголовок
+      `x-response-time` у форматі `"<число>ms"` (час від входу в interceptor до результату).
+      Підключіть його глобально через `APP_INTERCEPTOR` у `AppModule`.
+    starter: |
+      import { CallHandler, Controller, ExecutionContext, Get, Injectable, Module, NestInterceptor } from '@nestjs/common';
+      import { APP_INTERCEPTOR } from '@nestjs/core';
+      import { map, tap } from 'rxjs';
+
+      @Injectable()
+      export class EnvelopeInterceptor implements NestInterceptor {
+        intercept(ctx: ExecutionContext, next: CallHandler) {
+          return next.handle();
+        }
+      }
+
+      @Controller('products')
+      export class ProductsController {
+        @Get()
+        list() {
+          return [{ id: 1, name: 'Чай' }];
+        }
+      }
+
+      @Module({ controllers: [ProductsController] })
+      export class AppModule {}
+    solution: |
+      import { CallHandler, Controller, ExecutionContext, Get, Injectable, Module, NestInterceptor } from '@nestjs/common';
+      import { APP_INTERCEPTOR } from '@nestjs/core';
+      import { map, tap } from 'rxjs';
+
+      @Injectable()
+      export class EnvelopeInterceptor implements NestInterceptor {
+        intercept(ctx: ExecutionContext, next: CallHandler) {
+          const started = Date.now();
+          const res = ctx.switchToHttp().getResponse();
+          return next.handle().pipe(
+            tap(() => res.setHeader('x-response-time', `${Date.now() - started}ms`)),
+            map((data) => ({ data })),
+          );
+        }
+      }
+
+      @Controller('products')
+      export class ProductsController {
+        @Get()
+        list() {
+          return [{ id: 1, name: 'Чай' }];
+        }
+      }
+
+      @Module({ controllers: [ProductsController], providers: [{ provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor }] })
+      export class AppModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { AppModule } from './solution';
+
+      test('відповідь обгорнута і має час', async () => {
+        const app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+        await app.init();
+        const res = await request(app.getHttpServer()).get('/products').expect(200);
+        expect(res.body).toEqual({ data: [{ id: 1, name: 'Чай' }] });
+        expect(res.headers['x-response-time']).toMatch(/^\d+ms$/);
+      });
+  - id: pipeline-filter
+    variants: [{"AllExceptionsFilter":"ErrorFilter"},{"AllExceptionsFilter":"GlobalErrorFilter","OrdersController":"PaymentsController"}]
+    order: 8
+    type: code
+    language: ts
+    title: Єдиний формат помилок
+    difficulty: 4
+    prompt: |
+      Глобальний `AllExceptionsFilter` (`@Catch()` без аргументів, реєстрація через `APP_FILTER`) повертає
+      `{ error: { status, message, path } }`:
+      - для `HttpException` — його статус і повідомлення (з рядка або поля `message` відповіді);
+      - для будь-якої іншої помилки — 500 і `"Internal server error"`, **без тексту внутрішньої помилки**.
+    starter: |
+      import { ArgumentsHost, Catch, Controller, ExceptionFilter, Get, HttpException, Module, NotFoundException } from '@nestjs/common';
+      import { APP_FILTER } from '@nestjs/core';
+
+      @Catch()
+      export class AllExceptionsFilter implements ExceptionFilter {
+        catch(exception: unknown, host: ArgumentsHost) {
+          const res = host.switchToHttp().getResponse();
+          res.status(500).json({ error: String(exception) });
+        }
+      }
+
+      @Controller('orders')
+      export class OrdersController {
+        @Get('missing')
+        missing() {
+          throw new NotFoundException('Order not found');
+        }
+
+        @Get('broken')
+        broken() {
+          throw new Error('connection to db://admin:pass@10.0.0.5 failed');
+        }
+      }
+
+      @Module({ controllers: [OrdersController] })
+      export class AppModule {}
+    solution: |
+      import { ArgumentsHost, Catch, Controller, ExceptionFilter, Get, HttpException, Module, NotFoundException } from '@nestjs/common';
+      import { APP_FILTER } from '@nestjs/core';
+
+      @Catch()
+      export class AllExceptionsFilter implements ExceptionFilter {
+        catch(exception: unknown, host: ArgumentsHost) {
+          const http = host.switchToHttp();
+          const res = http.getResponse();
+          const path = http.getRequest().path;
+          let status = 500;
+          let message = 'Internal server error';
+          if (exception instanceof HttpException) {
+            status = exception.getStatus();
+            const body = exception.getResponse();
+            const m = typeof body === 'string' ? body : (body as { message?: unknown }).message;
+            message = Array.isArray(m) ? m.join('; ') : String(m ?? exception.message);
+          }
+          res.status(status).json({ error: { status, message, path } });
+        }
+      }
+
+      @Controller('orders')
+      export class OrdersController {
+        @Get('missing')
+        missing() {
+          throw new NotFoundException('Order not found');
+        }
+
+        @Get('broken')
+        broken() {
+          throw new Error('connection to db://admin:pass@10.0.0.5 failed');
+        }
+      }
+
+      @Module({ controllers: [OrdersController], providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }] })
+      export class AppModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { AppModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('HttpException зберігає статус', async () => {
+        await request(server).get('/orders/missing').expect(404, { error: { status: 404, message: 'Order not found', path: '/orders/missing' } });
+      });
+      test('невідомий маршрут теж у форматі', async () => {
+        const res = await request(server).get('/nowhere').expect(404);
+        expect(res.body.error.path).toBe('/nowhere');
+      });
+      test('внутрішня помилка не протікає', async () => {
+        const res = await request(server).get('/orders/broken').expect(500);
+        expect(res.body).toEqual({ error: { status: 500, message: 'Internal server error', path: '/orders/broken' } });
+        expect(res.text).not.toContain('pass@');
+      });
+  - id: pipeline-global-auth
+    variants: [{"IS_PUBLIC":"IS_PUBLIC_ROUTE","Public":"AllowAnonymous"},{"IS_PUBLIC":"SKIP_AUTH","Public":"SkipAuth","CurrentUser":"AuthUser"}]
+    order: 9
+    type: code
+    language: ts
+    title: Закрито за замовчуванням
+    difficulty: 4
+    prompt: |
+      Зробіть глобальний `AuthGuard` через `APP_GUARD`. Він:
+      - пропускає маршрути з декоратором `@Public()` (метадані `IS_PUBLIC`);
+      - бере токен із `Authorization: Bearer <token>`, шукає користувача через інжектований `TokensService.verify(token)`;
+      - немає або невалідний токен → `UnauthorizedException`; інакше кладе користувача в `req.user`.
+      Також напишіть декоратор параметра `@CurrentUser()` через `createParamDecorator`.
+    starter: |
+      import { CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Injectable, Module, SetMetadata, UnauthorizedException } from '@nestjs/common';
+      import { APP_GUARD, Reflector } from '@nestjs/core';
+
+      export const IS_PUBLIC = 'isPublic';
+      export const Public = () => SetMetadata(IS_PUBLIC, true);
+      export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext) => undefined);
+
+      @Injectable()
+      export class TokensService {
+        private tokens = new Map([['token-ann', { id: 1, name: 'Ann' }]]);
+        verify(token: string) {
+          return this.tokens.get(token) ?? null;
+        }
+      }
+
+      @Injectable()
+      export class AuthGuard implements CanActivate {
+        canActivate(ctx: ExecutionContext) {
+          return true;
+        }
+      }
+
+      @Controller()
+      export class AppController {
+        @Get('health')
+        @Public()
+        health() {
+          return { ok: true };
+        }
+
+        @Get('me')
+        me(@CurrentUser() user: { id: number; name: string }) {
+          return user;
+        }
+      }
+
+      @Module({ controllers: [AppController], providers: [TokensService] })
+      export class AppModule {}
+    solution: |
+      import { CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Injectable, Module, SetMetadata, UnauthorizedException } from '@nestjs/common';
+      import { APP_GUARD, Reflector } from '@nestjs/core';
+
+      export const IS_PUBLIC = 'isPublic';
+      export const Public = () => SetMetadata(IS_PUBLIC, true);
+      export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().user);
+
+      @Injectable()
+      export class TokensService {
+        private tokens = new Map([['token-ann', { id: 1, name: 'Ann' }]]);
+        verify(token: string) {
+          return this.tokens.get(token) ?? null;
+        }
+      }
+
+      @Injectable()
+      export class AuthGuard implements CanActivate {
+        constructor(
+          private readonly reflector: Reflector,
+          private readonly tokens: TokensService,
+        ) {}
+
+        canActivate(ctx: ExecutionContext) {
+          const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
+          if (isPublic) return true;
+          const req = ctx.switchToHttp().getRequest();
+          const [type, token] = String(req.headers.authorization ?? '').split(' ');
+          const user = type === 'Bearer' && token ? this.tokens.verify(token) : null;
+          if (!user) throw new UnauthorizedException('Invalid or missing token');
+          req.user = user;
+          return true;
+        }
+      }
+
+      @Controller()
+      export class AppController {
+        @Get('health')
+        @Public()
+        health() {
+          return { ok: true };
+        }
+
+        @Get('me')
+        me(@CurrentUser() user: { id: number; name: string }) {
+          return user;
+        }
+      }
+
+      @Module({ controllers: [AppController], providers: [TokensService, { provide: APP_GUARD, useClass: AuthGuard }] })
+      export class AppModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { AppModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('публічний маршрут без токена', async () => {
+        await request(server).get('/health').expect(200, { ok: true });
+      });
+      test('захищений маршрут без токена — 401', async () => {
+        await request(server).get('/me').expect(401);
+        await request(server).get('/me').auth('fake', { type: 'bearer' }).expect(401);
+      });
+      test('CurrentUser повертає користувача з токена', async () => {
+        await request(server).get('/me').auth('token-ann', { type: 'bearer' }).expect(200, { id: 1, name: 'Ann' });
+      });
+  - id: pipeline-in-project
+    order: 10
+    type: open
+    title: Конвеєр у своєму API
+    difficulty: 4
+    prompt: Перегляньте конвеєр свого Nest-застосунку.
+    checklist:
+      - Увесь вхід валідується pipe-ами (zod чи class-validator), сервіси не перевіряють формат вручну
+      - Автентифікація глобальна, публічні маршрути позначені явно
+      - Є глобальний exception filter, і 500 не показує внутрішні повідомлення
+      - Логування часу запиту винесене в interceptor

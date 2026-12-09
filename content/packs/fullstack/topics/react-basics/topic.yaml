@@ -1,0 +1,410 @@
+id: react-basics
+title: React з нуля
+level: intern
+area: frontend
+summary: Компоненти, props, стан, події, списки з key, умовний рендер і керовані форми.
+prerequisites: [js-essentials]
+tags: [react]
+estimatedHours: 3
+cheatsheet:
+  - "UI = f(state): змінюєте стан, React перерисовує."
+  - "Props тільки для читання; дані вниз, події вгору через колбеки."
+  - "Стан оновлюється незмінно: `setItems([...items, x])`."
+  - "Ключ списку — стабільний id, не індекс."
+  - "Керована форма: `value` зі стану + `onChange`."
+  - "Похідні значення обчислюйте під час рендеру, не зберігайте в стані."
+cards:
+  - q: Що означає UI = f(state)?
+    a: Інтерфейс повністю визначається станом; змінюєте стан, React перерисовує компонент.
+  - q: Чому не можна мутувати масив стану і передати той самий масив у setState?
+    a: Посилання не змінилось, React вважає стан незмінним і може пропустити рендер.
+  - q: Навіщо key у списках?
+    a: Щоб React зіставляв елементи між рендерами і зберігав їхній стан та DOM.
+  - q: Що таке керований інпут?
+    a: Поле, чиє значення береться зі стану React і оновлюється через onChange.
+  - q: Як дочірній компонент повідомляє батька про подію?
+    a: Викликає колбек, переданий через props (наприклад, onSelect(id)).
+  - q: Чи змінюється значення стану одразу після setCount?
+    a: Ні, нове значення буде в наступному рендері; для оновлення від попереднього використовуйте setCount(c => c + 1).
+tasks:
+  - id: react-ui-f-state
+    order: 1
+    type: quiz
+    title: Як оновити екран
+    difficulty: 1
+    required: true
+    prompt: Як правильно змінити текст, який показує React-компонент?
+    options: ["document.querySelector(...).textContent = ...", "Змінити стан або props, і React перерисує компонент", "Викликати render() вручну", "Перезавантажити сторінку"]
+    answer: [1]
+  - id: react-greeting
+    variants: [{"Greeting":"Welcome"},{"Greeting":"Hello"}]
+    order: 2
+    type: code
+    language: tsx
+    title: Перший компонент
+    difficulty: 1
+    prompt: |
+      Створіть компонент `Greeting({ name }: { name?: string })`, який показує `<h1>Привіт, {name}!</h1>`, а без імені — `<h1>Привіт, гостю!</h1>`.
+      Експортуйте його також як `Preview` з якимось імʼям, щоб побачити у превʼю.
+    starter: |
+      export function Greeting({ name }: { name?: string }) {
+        return <h1>Привіт</h1>;
+      }
+
+      export const Preview = () => <Greeting name="Олександр" />;
+    solution: |
+      export function Greeting({ name }: { name?: string }) {
+        return <h1>Привіт, {name ?? 'гостю'}!</h1>;
+      }
+
+      export const Preview = () => <Greeting name="Олександр" />;
+    tests: |
+      import { render, screen } from '@testing-library/react';
+      import { Greeting } from './solution';
+
+      test('з імʼям', () => {
+        render(<Greeting name="Ann" />);
+        expect(screen.getByRole('heading')).toHaveTextContent('Привіт, Ann!');
+      });
+      test('без імені', () => {
+        render(<Greeting />);
+        expect(screen.getByRole('heading')).toHaveTextContent('Привіт, гостю!');
+      });
+  - id: react-counter
+    variants: [{"Counter":"ClickCounter"},{"Counter":"Tally"}]
+    order: 3
+    type: code
+    language: tsx
+    title: Лічильник зі станом
+    difficulty: 2
+    required: true
+    prompt: |
+      Компонент `Counter` показує `Значення: N` і дві кнопки: «+1» і «Скинути». Початкове значення — проп `initial` (за замовчуванням 0).
+    starter: |
+      export function Counter({ initial = 0 }: { initial?: number }) {
+        let count = initial;
+        return (
+          <div>
+            <p>Значення: {count}</p>
+            <button onClick={() => count++}>+1</button>
+          </div>
+        );
+      }
+
+      export const Preview = () => <Counter initial={5} />;
+    solution: |
+      import { useState } from 'react';
+
+      export function Counter({ initial = 0 }: { initial?: number }) {
+        const [count, setCount] = useState(initial);
+        return (
+          <div>
+            <p>Значення: {count}</p>
+            <button onClick={() => setCount((c) => c + 1)}>+1</button>
+            <button onClick={() => setCount(initial)}>Скинути</button>
+          </div>
+        );
+      }
+
+      export const Preview = () => <Counter initial={5} />;
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { Counter } from './solution';
+
+      test('збільшує значення', () => {
+        render(<Counter />);
+        fireEvent.click(screen.getByRole('button', { name: '+1' }));
+        fireEvent.click(screen.getByRole('button', { name: '+1' }));
+        expect(screen.getByText('Значення: 2')).toBeInTheDocument();
+      });
+      test('скидає до initial', () => {
+        render(<Counter initial={5} />);
+        fireEvent.click(screen.getByRole('button', { name: '+1' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Скинути' }));
+        expect(screen.getByText('Значення: 5')).toBeInTheDocument();
+      });
+  - id: react-render-order
+    order: 4
+    type: order
+    title: Що відбувається після кліку
+    difficulty: 2
+    prompt: Розставте етапи оновлення після натискання кнопки, що викликає setState.
+    items:
+      - Спрацьовує обробник onClick
+      - Викликається setState — React планує оновлення
+      - React знову викликає функцію компонента
+      - React порівнює нове дерево зі старим
+      - Змінюються лише потрібні вузли DOM
+  - id: react-list
+    variants: [{"ProductList":"ItemList"},{"ProductList":"Catalog"}]
+    order: 5
+    type: code
+    language: tsx
+    title: Список з фільтром
+    difficulty: 2
+    prompt: |
+      Компонент `ProductList({ products })` (кожен продукт: `{ id, name, inStock }`) показує `<ul>` з назвами та чекбокс «Лише в наявності».
+      Коли чекбокс увімкнено, показуються лише `inStock: true`. Якщо список порожній — текст «Нічого не знайдено». Використовуйте `key={p.id}`.
+    starter: |
+      type Product = { id: number; name: string; inStock: boolean };
+
+      export function ProductList({ products }: { products: Product[] }) {
+        return (
+          <ul>
+            {products.map((p, i) => (
+              <li key={i}>{p.name}</li>
+            ))}
+          </ul>
+        );
+      }
+
+      export const Preview = () => (
+        <ProductList products={[{ id: 1, name: 'Кава', inStock: true }, { id: 2, name: 'Чай', inStock: false }]} />
+      );
+    solution: |
+      import { useState } from 'react';
+
+      type Product = { id: number; name: string; inStock: boolean };
+
+      export function ProductList({ products }: { products: Product[] }) {
+        const [onlyInStock, setOnlyInStock] = useState(false);
+        const visible = onlyInStock ? products.filter((p) => p.inStock) : products;
+        return (
+          <div>
+            <label>
+              <input type="checkbox" checked={onlyInStock} onChange={(e) => setOnlyInStock(e.target.checked)} />
+              Лише в наявності
+            </label>
+            {visible.length === 0 ? (
+              <p>Нічого не знайдено</p>
+            ) : (
+              <ul>
+                {visible.map((p) => (
+                  <li key={p.id}>{p.name}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      }
+
+      export const Preview = () => (
+        <ProductList products={[{ id: 1, name: 'Кава', inStock: true }, { id: 2, name: 'Чай', inStock: false }]} />
+      );
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { ProductList } from './solution';
+
+      const products = [
+        { id: 1, name: 'Кава', inStock: true },
+        { id: 2, name: 'Чай', inStock: false },
+      ];
+      test('показує всі продукти', () => {
+        render(<ProductList products={products} />);
+        expect(screen.getAllByRole('listitem')).toHaveLength(2);
+      });
+      test('фільтр «Лише в наявності»', () => {
+        render(<ProductList products={products} />);
+        fireEvent.click(screen.getByLabelText('Лише в наявності'));
+        expect(screen.getAllByRole('listitem')).toHaveLength(1);
+        expect(screen.getByText('Кава')).toBeInTheDocument();
+      });
+      test('порожній результат', () => {
+        render(<ProductList products={[{ id: 3, name: 'Сік', inStock: false }]} />);
+        fireEvent.click(screen.getByLabelText('Лише в наявності'));
+        expect(screen.getByText('Нічого не знайдено')).toBeInTheDocument();
+      });
+  - id: react-key-quiz
+    order: 6
+    type: quiz
+    title: Індекс як key
+    difficulty: 3
+    prompt: Що може зламатися, якщо використати індекс як key у списку з полями вводу, коли елемент додається на початок?
+    options: ["Нічого", "Текст, введений у поля, «переїде» до сусідніх рядків", "React кине помилку", "Список не відрендериться"]
+    answer: [1]
+    explanation: React зіставляє елементи за ключем; після вставки на початок індекси зсуваються, і стан привʼязується не до тих рядків.
+  - id: react-lift-state
+    variants: [{"TodoApp":"TaskBoard"},{"TodoApp":"ChecklistApp"}]
+    order: 7
+    type: code
+    language: tsx
+    title: Підняти стан
+    difficulty: 3
+    required: true
+    prompt: |
+      Зробіть `TodoApp`: поле вводу з підписом «Нова справа» і кнопкою «Додати» (компонент `AddTodo` з пропом `onAdd`) та список справ (`TodoList` з пропом `todos`).
+      Стан списку живе в `TodoApp`. Порожні справи (лише пробіли) не додаються; після додавання поле очищується.
+    starter: |
+      export function TodoApp() {
+        return <div>TODO</div>;
+      }
+
+      export const Preview = TodoApp;
+    solution: |
+      import { useState } from 'react';
+
+      function AddTodo({ onAdd }: { onAdd: (title: string) => void }) {
+        const [title, setTitle] = useState('');
+        return (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!title.trim()) return;
+              onAdd(title.trim());
+              setTitle('');
+            }}
+          >
+            <label>
+              Нова справа
+              <input value={title} onChange={(e) => setTitle(e.target.value)} />
+            </label>
+            <button type="submit">Додати</button>
+          </form>
+        );
+      }
+
+      function TodoList({ todos }: { todos: { id: number; title: string }[] }) {
+        return (
+          <ul>
+            {todos.map((t) => (
+              <li key={t.id}>{t.title}</li>
+            ))}
+          </ul>
+        );
+      }
+
+      export function TodoApp() {
+        const [todos, setTodos] = useState<{ id: number; title: string }[]>([]);
+        return (
+          <div>
+            <AddTodo onAdd={(title) => setTodos((list) => [...list, { id: Date.now() + list.length, title }])} />
+            <TodoList todos={todos} />
+          </div>
+        );
+      }
+
+      export const Preview = TodoApp;
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { TodoApp } from './solution';
+
+      const add = (text: string) => {
+        fireEvent.change(screen.getByLabelText('Нова справа'), { target: { value: text } });
+        fireEvent.click(screen.getByRole('button', { name: 'Додати' }));
+      };
+      test('додає справи і очищує поле', () => {
+        render(<TodoApp />);
+        add('Купити хліб');
+        add('Подзвонити');
+        expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Купити хліб', 'Подзвонити']);
+        expect(screen.getByLabelText('Нова справа')).toHaveValue('');
+      });
+      test('ігнорує порожні справи', () => {
+        render(<TodoApp />);
+        add('   ');
+        expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+      });
+  - id: react-derived
+    order: 8
+    type: quiz
+    title: Похідний стан
+    difficulty: 3
+    prompt: "Є `const [items, setItems] = useState([...])`. Як найкраще показати кількість виконаних?"
+    options:
+      - Окремий useState для count і оновлювати його разом з items
+      - "Обчислити під час рендеру: items.filter(i => i.done).length"
+      - Зберігати count у useRef
+      - Рахувати в useEffect і писати в окремий стан
+    answer: [1]
+    explanation: Похідні дані обчислюються з наявного стану — так вони ніколи не розсинхронізуються.
+  - id: react-form
+    variants: [{"SignupForm":"RegisterForm"},{"SignupForm":"JoinForm"}]
+    order: 9
+    type: code
+    language: tsx
+    title: Форма з валідацією
+    difficulty: 4
+    prompt: |
+      Компонент `SignupForm({ onSubmit })` з полями «Email» і «Пароль» та кнопкою «Зареєструватися».
+      При відправці: якщо email без `@` — показати `role="alert"` з текстом «Невірний email»; якщо пароль коротший за 8 символів — «Пароль закороткий».
+      Якщо все добре — викликати `onSubmit({ email, password })` і не показувати помилок.
+    starter: |
+      export function SignupForm({ onSubmit }: { onSubmit: (data: { email: string; password: string }) => void }) {
+        return (
+          <form>
+            <button>Зареєструватися</button>
+          </form>
+        );
+      }
+
+      export const Preview = () => <SignupForm onSubmit={(d) => alert(JSON.stringify(d))} />;
+    solution: |
+      import { useState } from 'react';
+
+      export function SignupForm({ onSubmit }: { onSubmit: (data: { email: string; password: string }) => void }) {
+        const [email, setEmail] = useState('');
+        const [password, setPassword] = useState('');
+        const [error, setError] = useState<string | null>(null);
+        return (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!email.includes('@')) return setError('Невірний email');
+              if (password.length < 8) return setError('Пароль закороткий');
+              setError(null);
+              onSubmit({ email, password });
+            }}
+          >
+            <label>
+              Email
+              <input value={email} onChange={(e) => setEmail(e.target.value)} />
+            </label>
+            <label>
+              Пароль
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+            {error && <p role="alert">{error}</p>}
+            <button type="submit">Зареєструватися</button>
+          </form>
+        );
+      }
+
+      export const Preview = () => <SignupForm onSubmit={(d) => alert(JSON.stringify(d))} />;
+    tests: |
+      import { fireEvent, render, screen } from '@testing-library/react';
+      import { SignupForm } from './solution';
+
+      const fill = (email: string, password: string) => {
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: email } });
+        fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: password } });
+        fireEvent.click(screen.getByRole('button', { name: 'Зареєструватися' }));
+      };
+      test('невірний email', () => {
+        const onSubmit = vi.fn();
+        render(<SignupForm onSubmit={onSubmit} />);
+        fill('ann', 'secret123');
+        expect(screen.getByRole('alert')).toHaveTextContent('Невірний email');
+        expect(onSubmit).not.toHaveBeenCalled();
+      });
+      test('короткий пароль', () => {
+        render(<SignupForm onSubmit={vi.fn()} />);
+        fill('ann@x.io', '123');
+        expect(screen.getByRole('alert')).toHaveTextContent('Пароль закороткий');
+      });
+      test('успішна відправка', () => {
+        const onSubmit = vi.fn();
+        render(<SignupForm onSubmit={onSubmit} />);
+        fill('ann@x.io', 'secret123');
+        expect(onSubmit).toHaveBeenCalledWith({ email: 'ann@x.io', password: 'secret123' });
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+  - id: react-in-project
+    order: 10
+    type: open
+    title: Ревізія компонентів проєкту
+    difficulty: 4
+    prompt: Перегляньте компоненти у своєму проєкті.
+    checklist:
+      - Знайшов і прибрав дубльований або похідний стан
+      - Перевірив, що ключі списків — стабільні id
+      - Розбив щонайменше один завеликий компонент на менші

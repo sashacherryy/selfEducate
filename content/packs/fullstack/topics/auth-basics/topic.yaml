@@ -1,0 +1,582 @@
+id: auth-basics
+title: Автентифікація та авторизація
+level: middle
+area: backend
+summary: Хешування паролів, будова й перевірка JWT, вхід у Nest без витоку інформації, політики доступу і ротація refresh-токенів.
+prerequisites: [nest-pipeline]
+tags: [auth, nestjs]
+estimatedHours: 3
+cheatsheet:
+  - "Паролі: KDF (bcrypt, argon2, PBKDF2) + випадкова сіль на кожен пароль."
+  - "JWT = base64url(header).base64url(payload).підпис — читається без ключа."
+  - "Перевірка JWT: формат, `alg` явно, підпис, `exp`."
+  - "Однаковий 401 для невідомого email і неправильного пароля."
+  - "Access коротко живе; refresh — httpOnly cookie з ротацією."
+  - "Повторне використання refresh → відкликати всю сімʼю токенів."
+  - "Права — одна функція `can(user, action, resource)` з табличними тестами."
+cards:
+  - q: Чим автентифікація відрізняється від авторизації?
+    a: Автентифікація встановлює, хто користувач; авторизація вирішує, що йому дозволено.
+  - q: Навіщо сіль при хешуванні паролів?
+    a: Однакові паролі дають різні хеші, і заздалегідь пораховані таблиці стають марними.
+  - q: Чи зашифрований payload JWT?
+    a: Ні, це лише base64url; підпис гарантує цілісність, а не секретність.
+  - q: Що перевірити у JWT, крім підпису?
+    a: Алгоритм у заголовку (явно очікуваний), термін exp, за потреби iss і aud.
+  - q: Чому відповідь на неправильний пароль і невідомий email має бути однаковою?
+    a: Інакше зловмисник дізнається, які email зареєстровані.
+  - q: Що таке ротація refresh-токенів?
+    a: Кожен refresh видає нову пару, старий токен стає недійсним; його повторне використання сигналізує про крадіжку.
+  - q: Де безпечніше тримати refresh token у браузері?
+    a: У httpOnly Secure cookie з SameSite — його не прочитає JavaScript при XSS.
+tasks:
+  - id: auth-store-password
+    order: 1
+    type: quiz
+    title: Як зберігати пароль
+    difficulty: 1
+    required: true
+    prompt: Як правильно зберігати паролі користувачів у базі?
+    options:
+      - Зашифрувати AES ключем із .env
+      - SHA-256 від пароля
+      - Повільний KDF (bcrypt/argon2) з унікальною сіллю
+      - Як є, але обмежити доступ до таблиці
+    answer: [2]
+    explanation: Шифрування можна розшифрувати, а швидкий хеш — перебрати. KDF із сіллю робить перебір дорогим.
+  - id: auth-jwt-flow
+    order: 2
+    type: order
+    title: Життя токена
+    difficulty: 2
+    prompt: Розставте кроки роботи з access і refresh токенами.
+    items:
+      - Користувач надсилає email і пароль
+      - Сервер перевіряє хеш пароля і видає access та refresh
+      - Клієнт надсилає access у заголовку Authorization
+      - Access прострочився, сервер відповідає 401
+      - Клієнт надсилає refresh і отримує нову пару
+      - Старий refresh стає недійсним
+  - id: auth-decode-jwt
+    variants: [{"decodeJwt":"parseJwtPayload"},{"decodeJwt":"readTokenClaims"}]
+    order: 3
+    type: code
+    language: ts
+    title: Прочитати JWT без ключа
+    difficulty: 2
+    required: true
+    prompt: |
+      Напишіть `decodeJwt(token)` → `{ header, payload }`. Частини закодовані **base64url** (`-` замість `+`, `_` замість `/`, без `=`),
+      а JSON — у UTF-8 (імена можуть бути кирилицею). Якщо частин не три — кинути `Error('Malformed token')`.
+      Підказка: `atob` повертає «бінарний» рядок; перетворіть його на байти й декодуйте `TextDecoder`.
+    starter: |
+      export function decodeJwt(token: string): { header: any; payload: any } {
+        const [header, payload] = token.split('.');
+        return { header: JSON.parse(atob(header!)), payload: JSON.parse(atob(payload!)) };
+      }
+    solution: |
+      function fromBase64Url(part: string): string {
+        const b64 = part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (part.length % 4)) % 4);
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        return new TextDecoder().decode(bytes);
+      }
+
+      export function decodeJwt(token: string): { header: any; payload: any } {
+        const parts = token.split('.');
+        if (parts.length !== 3) throw new Error('Malformed token');
+        return { header: JSON.parse(fromBase64Url(parts[0]!)), payload: JSON.parse(fromBase64Url(parts[1]!)) };
+      }
+    tests: |
+      import { decodeJwt } from './solution';
+
+      const b64url = (obj: unknown) => {
+        const bytes = new TextEncoder().encode(JSON.stringify(obj));
+        let s = '';
+        for (const b of bytes) s += String.fromCharCode(b);
+        return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      };
+      const payload = { sub: '42', name: 'Олена Коваль', role: 'admin', note: '??>>~~' };
+      const token = `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url(payload)}.c2lnbmF0dXJl`;
+
+      test('читає заголовок і payload', () => {
+        expect(decodeJwt(token)).toEqual({ header: { alg: 'HS256', typ: 'JWT' }, payload });
+      });
+      test('токен справді містить base64url-символи', () => {
+        expect(token.split('.')[1]).toMatch(/[-_]/);
+      });
+      test('неправильний формат', () => {
+        expect(() => decodeJwt('abc.def')).toThrow('Malformed token');
+      });
+  - id: auth-hash-password
+    variants: [{"hashPassword":"makePasswordHash","verifyPassword":"checkPassword"},{"hashPassword":"securePassword","verifyPassword":"matchesPassword"}]
+    order: 4
+    type: code
+    language: ts
+    title: Хеш пароля з сіллю
+    difficulty: 2
+    prompt: |
+      Через Web Crypto (`crypto.subtle`) реалізуйте:
+      - `hashPassword(password)` → рядок `pbkdf2$<ітерації>$<сіль>$<хеш>`: PBKDF2-SHA-256, 100000 ітерацій, сіль 16 випадкових байтів, хеш 32 байти, сіль і хеш у base64url;
+      - `verifyPassword(password, stored)` → `true`/`false`, читаючи ітерації й сіль із рядка.
+      Хелпери base64url уже є.
+    starter: |
+      const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+
+      export async function hashPassword(password: string): Promise<string> {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password));
+        return `sha256$${toB64(new Uint8Array(digest))}`;
+      }
+
+      export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+        return (await hashPassword(password)) === stored;
+      }
+    solution: |
+      const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+
+      async function derive(password: string, salt: Uint8Array, iterations: number) {
+        const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+        const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+        return new Uint8Array(bits);
+      }
+
+      export async function hashPassword(password: string): Promise<string> {
+        const iterations = 100000;
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const hash = await derive(password, salt, iterations);
+        return `pbkdf2$${iterations}$${toB64(salt)}$${toB64(hash)}`;
+      }
+
+      export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+        const [scheme, iter, salt, hash] = stored.split('$');
+        if (scheme !== 'pbkdf2' || !iter || !salt || !hash) return false;
+        const actual = await derive(password, fromB64(salt), Number(iter));
+        const expected = fromB64(hash);
+        if (actual.length !== expected.length) return false;
+        let diff = 0;
+        for (let i = 0; i < actual.length; i++) diff |= actual[i]! ^ expected[i]!;
+        return diff === 0;
+      }
+    tests: |
+      import { hashPassword, verifyPassword } from './solution';
+
+      test('формат і параметри', async () => {
+        const h = await hashPassword('correct horse');
+        expect(h).toMatch(/^pbkdf2\$100000\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
+      });
+      test('однаковий пароль — різні хеші (сіль)', async () => {
+        expect(await hashPassword('qwerty')).not.toBe(await hashPassword('qwerty'));
+      });
+      test('перевірка пароля', async () => {
+        const h = await hashPassword('Пароль-123');
+        await expect(verifyPassword('Пароль-123', h)).resolves.toBe(true);
+        await expect(verifyPassword('пароль-123', h)).resolves.toBe(false);
+      });
+      test('читає ітерації з рядка (сумісність зі старими хешами)', async () => {
+        const salt = new Uint8Array(16).fill(7);
+        const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('legacy'), 'PBKDF2', false, ['deriveBits']);
+        const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 1000 }, key, 256));
+        const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        const stored = `pbkdf2$1000$${b64(salt)}$${b64(bits)}`;
+        await expect(verifyPassword('legacy', stored)).resolves.toBe(true);
+        await expect(verifyPassword('other', stored)).resolves.toBe(false);
+      });
+  - id: auth-storage-quiz
+    order: 5
+    type: quiz
+    title: Де тримати токен
+    difficulty: 3
+    prompt: "Яке сховище для refresh token у браузері найменше страждає від XSS?"
+    options:
+      - localStorage
+      - sessionStorage
+      - httpOnly Secure cookie з SameSite
+      - Глобальна змінна в JavaScript
+    answer: [2]
+    explanation: httpOnly cookie недоступна скриптам, тож XSS не може її прочитати. SameSite зменшує ризик CSRF.
+  - id: auth-verify-jwt
+    variants: [{"signJwt":"issueToken","verifyJwt":"validateToken"},{"signJwt":"createJwt","verifyJwt":"readJwt"}]
+    order: 6
+    type: code
+    language: ts
+    title: Перевірка JWT (HS256)
+    difficulty: 3
+    required: true
+    prompt: |
+      `signJwt` уже є. Напишіть `verifyJwt(token, secret, now?)` (now — секунди, за замовчуванням поточний час):
+      1) рівно три частини, інакше `Error('Malformed token')`;
+      2) `header.alg` має бути `HS256`, інакше `Error('Unsupported alg')`;
+      3) підпис HMAC-SHA-256 від `header.payload` збігається (`crypto.subtle.verify`), інакше `Error('Invalid signature')`;
+      4) якщо є `exp` і `exp <= now` — `Error('Token expired')`;
+      5) повернути payload.
+    starter: |
+      const enc = new TextEncoder();
+      const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+      const json = (part: string) => JSON.parse(new TextDecoder().decode(fromB64(part)));
+      const hmacKey = (secret: string) => crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+
+      export async function signJwt(payload: object, secret: string): Promise<string> {
+        const data = `${toB64(enc.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })))}.${toB64(enc.encode(JSON.stringify(payload)))}`;
+        const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(data)));
+        return `${data}.${toB64(sig)}`;
+      }
+
+      export async function verifyJwt(token: string, secret: string, now = Math.floor(Date.now() / 1000)): Promise<any> {
+        return json(token.split('.')[1]!);
+      }
+    solution: |
+      const enc = new TextEncoder();
+      const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+      const json = (part: string) => JSON.parse(new TextDecoder().decode(fromB64(part)));
+      const hmacKey = (secret: string) => crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+
+      export async function signJwt(payload: object, secret: string): Promise<string> {
+        const data = `${toB64(enc.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })))}.${toB64(enc.encode(JSON.stringify(payload)))}`;
+        const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(data)));
+        return `${data}.${toB64(sig)}`;
+      }
+
+      export async function verifyJwt(token: string, secret: string, now = Math.floor(Date.now() / 1000)): Promise<any> {
+        const parts = token.split('.');
+        if (parts.length !== 3) throw new Error('Malformed token');
+        const [h, p, s] = parts as [string, string, string];
+        if (json(h).alg !== 'HS256') throw new Error('Unsupported alg');
+        const ok = await crypto.subtle.verify('HMAC', await hmacKey(secret), fromB64(s), enc.encode(`${h}.${p}`));
+        if (!ok) throw new Error('Invalid signature');
+        const payload = json(p);
+        if (typeof payload.exp === 'number' && payload.exp <= now) throw new Error('Token expired');
+        return payload;
+      }
+    tests: |
+      import { signJwt, verifyJwt } from './solution';
+
+      const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const NOW = 1_700_000_000;
+
+      test('валідний токен', async () => {
+        const t = await signJwt({ sub: '1', exp: NOW + 60 }, 'k');
+        await expect(verifyJwt(t, 'k', NOW)).resolves.toEqual({ sub: '1', exp: NOW + 60 });
+      });
+      test('змінений payload', async () => {
+        const [h, , s] = (await signJwt({ sub: '1', role: 'user' }, 'k')).split('.');
+        await expect(verifyJwt(`${h}.${b64({ sub: '1', role: 'admin' })}.${s}`, 'k', NOW)).rejects.toThrow('Invalid signature');
+      });
+      test('чужий секрет', async () => {
+        await expect(verifyJwt(await signJwt({ sub: '1' }, 'other'), 'k', NOW)).rejects.toThrow('Invalid signature');
+      });
+      test('alg none', async () => {
+        await expect(verifyJwt(`${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: '1', role: 'admin' })}.`, 'k', NOW)).rejects.toThrow('Unsupported alg');
+      });
+      test('прострочений', async () => {
+        await expect(verifyJwt(await signJwt({ sub: '1', exp: NOW }, 'k'), 'k', NOW)).rejects.toThrow('Token expired');
+      });
+      test('формат', async () => {
+        await expect(verifyJwt('a.b', 'k', NOW)).rejects.toThrow('Malformed token');
+      });
+  - id: auth-nest-login
+    variants: [{"UsersRepo":"AccountsRepo","AuthService":"LoginService","AuthController":"LoginController","AuthModule":"LoginModule"},{"UsersRepo":"MembersRepo","TokenService":"JwtIssuer","AuthModule":"SessionModule"}]
+    order: 7
+    type: code
+    language: ts
+    title: Вхід без витоку інформації
+    difficulty: 3
+    prompt: |
+      Виправте `AuthService.login` і контролер:
+      - невідомий email і неправильний пароль → однаковий `UnauthorizedException('Invalid credentials')`;
+      - email порівнюється без урахування регістру й пробілів;
+      - успіх → `{ accessToken }` (через `TokenService.sign({ sub: user.id })`) зі статусом **200**, а не 201.
+    starter: |
+      import { Body, Controller, Injectable, Module, NotFoundException, Post, UnauthorizedException } from '@nestjs/common';
+
+      type User = { id: number; email: string; passwordHash: string };
+
+      @Injectable()
+      export class UsersRepo {
+        private users: User[] = [{ id: 1, email: 'ann@x.io', passwordHash: 'hash:secret' }];
+        async findByEmail(email: string) {
+          return this.users.find((u) => u.email === email) ?? null;
+        }
+      }
+
+      @Injectable()
+      export class PasswordHasher {
+        async verify(password: string, hash: string) {
+          return hash === `hash:${password}`;
+        }
+      }
+
+      @Injectable()
+      export class TokenService {
+        sign(payload: { sub: number }) {
+          return `token-for-${payload.sub}`;
+        }
+      }
+
+      @Injectable()
+      export class AuthService {
+        constructor(
+          private readonly users: UsersRepo,
+          private readonly hasher: PasswordHasher,
+          private readonly tokens: TokenService,
+        ) {}
+
+        async login(email: string, password: string) {
+          const user = await this.users.findByEmail(email);
+          if (!user) throw new NotFoundException('User not found');
+          if (!(await this.hasher.verify(password, user.passwordHash))) throw new UnauthorizedException('Wrong password');
+          return { accessToken: this.tokens.sign({ sub: user.id }) };
+        }
+      }
+
+      @Controller('auth')
+      export class AuthController {
+        constructor(private readonly auth: AuthService) {}
+        @Post('login')
+        login(@Body() body: { email: string; password: string }) {
+          return this.auth.login(body.email, body.password);
+        }
+      }
+
+      @Module({ controllers: [AuthController], providers: [UsersRepo, PasswordHasher, TokenService, AuthService] })
+      export class AuthModule {}
+    solution: |
+      import { Body, Controller, HttpCode, Injectable, Module, Post, UnauthorizedException } from '@nestjs/common';
+
+      type User = { id: number; email: string; passwordHash: string };
+
+      @Injectable()
+      export class UsersRepo {
+        private users: User[] = [{ id: 1, email: 'ann@x.io', passwordHash: 'hash:secret' }];
+        async findByEmail(email: string) {
+          return this.users.find((u) => u.email === email) ?? null;
+        }
+      }
+
+      @Injectable()
+      export class PasswordHasher {
+        async verify(password: string, hash: string) {
+          return hash === `hash:${password}`;
+        }
+      }
+
+      @Injectable()
+      export class TokenService {
+        sign(payload: { sub: number }) {
+          return `token-for-${payload.sub}`;
+        }
+      }
+
+      @Injectable()
+      export class AuthService {
+        constructor(
+          private readonly users: UsersRepo,
+          private readonly hasher: PasswordHasher,
+          private readonly tokens: TokenService,
+        ) {}
+
+        async login(email: string, password: string) {
+          const user = await this.users.findByEmail(String(email ?? '').trim().toLowerCase());
+          const ok = user ? await this.hasher.verify(String(password ?? ''), user.passwordHash) : false;
+          if (!user || !ok) throw new UnauthorizedException('Invalid credentials');
+          return { accessToken: this.tokens.sign({ sub: user.id }) };
+        }
+      }
+
+      @Controller('auth')
+      export class AuthController {
+        constructor(private readonly auth: AuthService) {}
+        @Post('login')
+        @HttpCode(200)
+        login(@Body() body: { email: string; password: string }) {
+          return this.auth.login(body.email, body.password);
+        }
+      }
+
+      @Module({ controllers: [AuthController], providers: [UsersRepo, PasswordHasher, TokenService, AuthService] })
+      export class AuthModule {}
+    tests: |
+      import { Test } from '@nestjs/testing';
+      import request from 'supertest';
+      import { AuthModule } from './solution';
+
+      let server: any;
+      beforeAll(async () => {
+        const app = (await Test.createTestingModule({ imports: [AuthModule] }).compile()).createNestApplication();
+        await app.init();
+        server = app.getHttpServer();
+      });
+
+      test('успішний вхід — 200 і токен', async () => {
+        await request(server).post('/auth/login').send({ email: ' Ann@X.io ', password: 'secret' }).expect(200, { accessToken: 'token-for-1' });
+      });
+      test('однакова відповідь для невідомого email і неправильного пароля', async () => {
+        const unknown = await request(server).post('/auth/login').send({ email: 'bob@x.io', password: 'secret' }).expect(401);
+        const wrong = await request(server).post('/auth/login').send({ email: 'ann@x.io', password: 'nope' }).expect(401);
+        expect(unknown.body).toEqual(wrong.body);
+        expect(wrong.body.message).toBe('Invalid credentials');
+      });
+  - id: auth-policy
+    variants: [{"can":"isAllowed","Post":"Article"},{"can":"mayPerform","Post":"Note"}]
+    order: 8
+    type: code
+    language: ts
+    title: Політика доступу
+    difficulty: 4
+    required: true
+    prompt: |
+      Реалізуйте `can(user, action, post)` для дій `read | update | delete`:
+      - гість (`user === null`) — лише `read` опублікованих постів;
+      - будь-який користувач читає всі пости;
+      - `admin` — усе;
+      - `editor` — `update` будь-якого поста, `delete` — ні;
+      - `author` — `update` і `delete` **своїх** постів (`post.authorId === user.id`), але опублікований пост видалити не може.
+    starter: |
+      export type Role = 'admin' | 'editor' | 'author';
+      export type User = { id: number; role: Role } | null;
+      export type Action = 'read' | 'update' | 'delete';
+      export type Post = { authorId: number; published: boolean };
+
+      export function can(user: User, action: Action, post: Post): boolean {
+        return user?.role === 'admin';
+      }
+    solution: |
+      export type Role = 'admin' | 'editor' | 'author';
+      export type User = { id: number; role: Role } | null;
+      export type Action = 'read' | 'update' | 'delete';
+      export type Post = { authorId: number; published: boolean };
+
+      export function can(user: User, action: Action, post: Post): boolean {
+        if (!user) return action === 'read' && post.published;
+        if (action === 'read') return true;
+        if (user.role === 'admin') return true;
+        if (user.role === 'editor') return action === 'update';
+        const own = post.authorId === user.id;
+        if (action === 'update') return own;
+        return own && !post.published;
+      }
+    tests: |
+      import { can, type Action, type Post, type User } from './solution';
+
+      const admin: User = { id: 1, role: 'admin' };
+      const editor: User = { id: 2, role: 'editor' };
+      const author: User = { id: 3, role: 'author' };
+      const own: Post = { authorId: 3, published: false };
+      const ownPublished: Post = { authorId: 3, published: true };
+      const foreign: Post = { authorId: 9, published: false };
+
+      const table: [string, User, Action, Post, boolean][] = [
+        ['гість читає опублікований', null, 'read', ownPublished, true],
+        ['гість не читає чернетку', null, 'read', own, false],
+        ['гість не редагує', null, 'update', ownPublished, false],
+        ['автор читає чужу чернетку', author, 'read', foreign, true],
+        ['адмін видаляє', admin, 'delete', ownPublished, true],
+        ['редактор редагує чуже', editor, 'update', foreign, true],
+        ['редактор не видаляє', editor, 'delete', foreign, false],
+        ['автор редагує своє', author, 'update', own, true],
+        ['автор не редагує чуже', author, 'update', foreign, false],
+        ['автор видаляє свою чернетку', author, 'delete', own, true],
+        ['автор не видаляє опубліковане', author, 'delete', ownPublished, false],
+        ['автор не видаляє чуже', author, 'delete', foreign, false],
+      ];
+
+      test.each(table)('%s', (_name, user, action, post, expected) => {
+        expect(can(user, action, post)).toBe(expected);
+      });
+  - id: auth-refresh-rotation
+    variants: [{"RefreshTokens":"RefreshTokenStore"},{"RefreshTokens":"TokenRotation"}]
+    order: 9
+    type: code
+    language: ts
+    title: Ротація refresh-токенів
+    difficulty: 4
+    prompt: |
+      Реалізуйте `RefreshTokens`:
+      - `issue(userId)` створює нову «сімʼю» і повертає refresh-токен (рядок з `newId()`);
+      - `rotate(token)`: невідомий або відкликаний токен → `Error('Invalid token')`;
+        вже використаний → відкликати **всю сімʼю** і кинути `Error('Reuse detected')`;
+        інакше позначити використаним і повернути `{ userId, refresh }` з новим токеном у тій самій сімʼї.
+    starter: |
+      export class RefreshTokens {
+        constructor(private readonly newId: () => string = () => crypto.randomUUID()) {}
+
+        issue(userId: number): string {
+          return this.newId();
+        }
+
+        rotate(token: string): { userId: number; refresh: string } {
+          return { userId: 0, refresh: this.newId() };
+        }
+      }
+    solution: |
+      type Entry = { userId: number; family: string; used: boolean };
+
+      export class RefreshTokens {
+        private tokens = new Map<string, Entry>();
+        private revoked = new Set<string>();
+
+        constructor(private readonly newId: () => string = () => crypto.randomUUID()) {}
+
+        private add(userId: number, family: string) {
+          const token = this.newId();
+          this.tokens.set(token, { userId, family, used: false });
+          return token;
+        }
+
+        issue(userId: number): string {
+          return this.add(userId, this.newId());
+        }
+
+        rotate(token: string): { userId: number; refresh: string } {
+          const entry = this.tokens.get(token);
+          if (!entry || this.revoked.has(entry.family)) throw new Error('Invalid token');
+          if (entry.used) {
+            this.revoked.add(entry.family);
+            throw new Error('Reuse detected');
+          }
+          entry.used = true;
+          return { userId: entry.userId, refresh: this.add(entry.userId, entry.family) };
+        }
+      }
+    tests: |
+      import { RefreshTokens } from './solution';
+
+      test('ротація видає новий токен того ж користувача', () => {
+        const store = new RefreshTokens();
+        const t1 = store.issue(7);
+        const r = store.rotate(t1);
+        expect(r.userId).toBe(7);
+        expect(r.refresh).not.toBe(t1);
+        expect(store.rotate(r.refresh).userId).toBe(7);
+      });
+      test('невідомий токен', () => {
+        expect(() => new RefreshTokens().rotate('nope')).toThrow('Invalid token');
+      });
+      test('повторне використання відкликає сімʼю', () => {
+        const store = new RefreshTokens();
+        const t1 = store.issue(1);
+        const { refresh: t2 } = store.rotate(t1);
+        expect(() => store.rotate(t1)).toThrow('Reuse detected');
+        expect(() => store.rotate(t2)).toThrow('Invalid token');
+      });
+      test('інші сімʼї не страждають', () => {
+        const store = new RefreshTokens();
+        const a = store.issue(1);
+        const b = store.issue(2);
+        store.rotate(a);
+        expect(() => store.rotate(a)).toThrow('Reuse detected');
+        expect(store.rotate(b).userId).toBe(2);
+      });
+  - id: auth-in-project
+    order: 10
+    type: open
+    title: Аудит автентифікації
+    difficulty: 4
+    prompt: Перевірте автентифікацію у своєму проєкті.
+    checklist:
+      - Паролі хешуються bcrypt/argon2, хеш ніколи не потрапляє у відповіді й логи
+      - Однаковий 401 для невідомого email і неправильного пароля, є обмеження спроб
+      - Access token короткий, refresh у httpOnly cookie з ротацією
+      - Правила доступу зібрані в одній політиці з табличними тестами

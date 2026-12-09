@@ -1,0 +1,544 @@
+id: drizzle-advanced
+title: "Drizzle ORM: звʼязки і складні запити"
+level: middle
+area: database
+summary: JOIN і GROUP BY у конструкторі, relations і db.query без N+1, upsert, підзапити з віконними функціями та keyset-пагінація.
+prerequisites: [drizzle-basics, sql-joins-aggregates]
+tags: [drizzle, postgresql]
+estimatedHours: 3
+cheatsheet:
+  - "`innerJoin` / `leftJoin(table, eq(a, b))` — пласкі рядки."
+  - "`relations()` + `drizzle({ client, schema })` → `db.query.x.findMany({ with })`."
+  - "`count(orders.id)` після LEFT JOIN — 0 для «порожніх»."
+  - "numeric → рядок; ``sql<number>`...`.mapWith(Number)``."
+  - "Upsert: `.onConflictDoUpdate({ target, set: { x: sql`excluded.x` } })`."
+  - "Підзапит: `db.select(...).from(...).as('alias')`, поле — ``sql`...`.as('name')``."
+  - "Keyset: `or(lt(ts, c.ts), and(eq(ts, c.ts), lt(id, c.id)))`."
+cards:
+  - q: Коли обрати db.query замість select + join?
+    a: Коли потрібні вкладені обʼєкти (сутність зі списками), бо db.query повертає дерево одним запитом.
+  - q: Чи створюють relations() зовнішні ключі в базі?
+    a: Ні, це лише метадані для реляційних запитів; FK задаються через .references() у схемі та міграціях.
+  - q: Чому після LEFT JOIN рахують count(orders.id), а не count()?
+    a: count() рахує і рядок із NULL для клієнта без замовлень, даючи 1 замість 0.
+  - q: Чому сума з Drizzle приходить рядком?
+    a: PostgreSQL повертає sum/avg як numeric, драйвер віддає його рядком; потрібен .mapWith(Number).
+  - q: Що таке excluded в upsert?
+    a: Псевдотаблиця з рядком, який намагалися вставити.
+  - q: Як зробити підзапит у Drizzle?
+    a: Викликати .as('alias') на запиті select і використовувати його в .from(); обчислені поля теж мають мати .as('name').
+tasks:
+  - id: dza-shape-quiz
+    order: 1
+    type: quiz
+    title: Яку форму даних отримаю
+    difficulty: 1
+    required: true
+    prompt: "API має віддати клієнтів, кожного зі списком його замовлень: `[{ name, orders: [...] }]`. Що найзручніше в Drizzle?"
+    options:
+      - "db.select().from(customers).leftJoin(orders, ...) і групування в циклі"
+      - "db.query.customers.findMany({ with: { orders: true } })"
+      - Окремий запит за замовленнями для кожного клієнта
+      - sql.raw з json_agg
+    answer: [1]
+  - id: dza-migrations
+    order: 2
+    type: order
+    title: Зміна схеми в команді
+    difficulty: 2
+    prompt: Розставте кроки, щоб додати колонку в продакшн-базу через Drizzle.
+    items:
+      - Змінити pgTable у schema.ts
+      - Запустити drizzle-kit generate
+      - Переглянути згенерований SQL міграції
+      - Закомітити схему разом із міграцією
+      - Застосувати міграцію під час деплою (migrate)
+  - id: dza-inner-join
+    variants: [{"paidOrders":"listPaidOrders"},{"paidOrders":"ordersWithCustomers"}]
+    order: 3
+    type: code
+    language: ts
+    title: Замовлення з клієнтами
+    difficulty: 2
+    required: true
+    prompt: |
+      `paidOrders(db)` → `[{ orderId, customer, total }]` для оплачених (`status = 'paid'`) замовлень за зростанням id замовлення.
+      `customer` — імʼя клієнта. Використайте `innerJoin`.
+    starter: |
+      import { asc, eq } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const customers = pgTable('customers', {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull().references(() => customers.id),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function paidOrders(db: any) {
+        return db.select().from(orders);
+      }
+    solution: |
+      import { asc, eq } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const customers = pgTable('customers', {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull().references(() => customers.id),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function paidOrders(db: any) {
+        return db
+          .select({ orderId: orders.id, customer: customers.name, total: orders.total })
+          .from(orders)
+          .innerJoin(customers, eq(customers.id, orders.customerId))
+          .where(eq(orders.status, 'paid'))
+          .orderBy(asc(orders.id));
+      }
+    tests: &dzadv |
+      import { PGlite } from '@electric-sql/pglite';
+      import { drizzle } from 'drizzle-orm/pglite';
+      import * as solution from './solution';
+
+      const s: any = solution;
+      let db: any;
+      let queries: string[] = [];
+      beforeAll(async () => {
+        const client = await PGlite.create();
+        await client.exec(`
+          CREATE TABLE customers (id int PRIMARY KEY, name text NOT NULL);
+          CREATE TABLE orders (id int PRIMARY KEY, customer_id int NOT NULL REFERENCES customers, total int NOT NULL,
+            status text NOT NULL, created_at timestamptz NOT NULL);
+          CREATE TABLE inventory (sku text PRIMARY KEY, stock int NOT NULL);
+          INSERT INTO customers VALUES (1, 'Олена'), (2, 'Андрій'), (3, 'Ірина'), (4, 'Максим');
+          INSERT INTO orders VALUES
+            (101, 1, 780, 'paid', '2026-02-15T10:00:00Z'), (102, 1, 650, 'paid', '2026-02-03T10:00:00Z'),
+            (103, 2, 450, 'cancelled', '2026-02-05T10:00:00Z'), (104, 3, 480, 'paid', '2026-02-20T10:00:00Z'),
+            (105, 2, 840, 'paid', '2026-03-01T10:00:00Z'), (106, 3, 120, 'paid', '2026-02-20T10:00:00Z');
+          INSERT INTO inventory VALUES ('TEA-1', 10), ('COF-2', 4);
+        `);
+        db = drizzle({ client, schema: s, logger: { logQuery: (q: string) => queries.push(q) } });
+      });
+      beforeEach(() => {
+        queries = [];
+      });
+
+      if (s.paidOrders) {
+        test('оплачені замовлення з іменами', async () => {
+          expect(await s.paidOrders(db)).toEqual([
+            { orderId: 101, customer: 'Олена', total: 780 },
+            { orderId: 102, customer: 'Олена', total: 650 },
+            { orderId: 104, customer: 'Ірина', total: 480 },
+            { orderId: 105, customer: 'Андрій', total: 840 },
+            { orderId: 106, customer: 'Ірина', total: 120 },
+          ]);
+        });
+      }
+
+      if (s.customerStats) {
+        test('усі клієнти, навіть без замовлень', async () => {
+          expect(await s.customerStats(db)).toEqual([
+            { id: 1, name: 'Олена', orders: 2, spent: 1430 },
+            { id: 2, name: 'Андрій', orders: 2, spent: 840 },
+            { id: 3, name: 'Ірина', orders: 2, spent: 600 },
+            { id: 4, name: 'Максим', orders: 0, spent: 0 },
+          ]);
+        });
+      }
+
+      if (s.customersWithOrders) {
+        test('дерево клієнтів з оплаченими замовленнями', async () => {
+          expect(await s.customersWithOrders(db)).toEqual([
+            { id: 1, name: 'Олена', orders: [{ id: 101, total: 780 }, { id: 102, total: 650 }] },
+            { id: 2, name: 'Андрій', orders: [{ id: 105, total: 840 }] },
+            { id: 3, name: 'Ірина', orders: [{ id: 106, total: 120 }, { id: 104, total: 480 }] },
+            { id: 4, name: 'Максим', orders: [] },
+          ]);
+        });
+        test('одним SQL-запитом', async () => {
+          await s.customersWithOrders(db);
+          expect(queries).toHaveLength(1);
+        });
+      }
+
+      if (s.restockMany) {
+        test('upsert додає до залишку або створює рядок', async () => {
+          const rows = await s.restockMany(db, [{ sku: 'TEA-1', qty: 5 }, { sku: 'NEW-9', qty: 3 }]);
+          expect(rows).toEqual([{ sku: 'NEW-9', stock: 3 }, { sku: 'TEA-1', stock: 15 }]);
+          expect(queries).toHaveLength(1);
+          const all = await db.select().from(s.inventory);
+          expect(all).toHaveLength(3);
+        });
+      }
+
+      if (s.latestPaidOrders) {
+        test('останнє оплачене замовлення кожного клієнта', async () => {
+          expect(await s.latestPaidOrders(db)).toEqual([
+            { customerId: 1, orderId: 101 },
+            { customerId: 2, orderId: 105 },
+            { customerId: 3, orderId: 106 },
+          ]);
+        });
+      }
+
+      if (s.listOrders) {
+        test('сторінки йдуть без пропусків і повторів', async () => {
+          const seen: number[] = [];
+          let cursor: any = undefined;
+          for (let i = 0; i < 5; i++) {
+            const page = await s.listOrders(db, { cursor, limit: 2 });
+            seen.push(...page.items.map((o: { id: number }) => o.id));
+            if (!page.nextCursor) break;
+            cursor = page.nextCursor;
+          }
+          expect(seen).toEqual([105, 106, 104, 101, 103, 102]);
+        });
+        test('остання неповна сторінка без курсора', async () => {
+          const page = await s.listOrders(db, { limit: 4 });
+          const next = await s.listOrders(db, { cursor: page.nextCursor, limit: 4 });
+          expect(next.items.map((o: { id: number }) => o.id)).toEqual([103, 102]);
+          expect(next.nextCursor).toBeNull();
+        });
+        test('без OFFSET', async () => {
+          await s.listOrders(db, { limit: 2 });
+          expect(queries.join('\n')).not.toMatch(/offset/i);
+        });
+      }
+  - id: dza-left-join-group
+    variants: [{"customerStats":"statsPerCustomer"},{"customerStats":"customerTotals"}]
+    order: 4
+    type: code
+    language: ts
+    title: Статистика клієнтів
+    difficulty: 3
+    prompt: |
+      `customerStats(db)` → `[{ id, name, orders, spent }]` для **всіх** клієнтів за id:
+      `orders` — кількість усіх замовлень (0, якщо немає), `spent` — сума `total` лише **оплачених** замовлень числом (0, якщо немає).
+      Підказка: `leftJoin`, `count(orders.id)`, ``sql`coalesce(sum(...) filter (where ...), 0)`.mapWith(Number)``.
+    starter: |
+      import { asc, count, eq, sql } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const customers = pgTable('customers', {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull().references(() => customers.id),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function customerStats(db: any) {
+        return db
+          .select({ id: customers.id, name: customers.name, orders: count(), spent: sql`sum(${orders.total})` })
+          .from(customers)
+          .innerJoin(orders, eq(orders.customerId, customers.id))
+          .groupBy(customers.id, customers.name)
+          .orderBy(asc(customers.id));
+      }
+    solution: |
+      import { asc, count, eq, sql } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const customers = pgTable('customers', {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull().references(() => customers.id),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function customerStats(db: any) {
+        return db
+          .select({
+            id: customers.id,
+            name: customers.name,
+            orders: count(orders.id),
+            spent: sql<number>`coalesce(sum(${orders.total}) filter (where ${orders.status} = 'paid'), 0)`.mapWith(Number),
+          })
+          .from(customers)
+          .leftJoin(orders, eq(orders.customerId, customers.id))
+          .groupBy(customers.id, customers.name)
+          .orderBy(asc(customers.id));
+      }
+    tests: *dzadv
+  - id: dza-relations
+    variants: [{"customersWithOrders":"loadCustomersWithOrders"},{"customersWithOrders":"customersAndOrders"}]
+    order: 5
+    type: code
+    language: ts
+    title: Relations і db.query
+    difficulty: 3
+    required: true
+    prompt: |
+      Опишіть `customersRelations` (клієнт має багато `orders`) і `ordersRelations` (замовлення має одного `customer`).
+      Напишіть `customersWithOrders(db)` через `db.query.customers.findMany`:
+      клієнти за id з полями `id`, `name` і `orders` — лише оплачені, з полями `id`, `total`, від нових до старих (`createdAt`, потім `id` за спаданням).
+      Тести створюють `db` з вашою схемою й перевіряють, що виконується **один** SQL-запит.
+    starter: |
+      import { asc, desc, eq, relations } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const customers = pgTable('customers', {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull().references(() => customers.id),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function customersWithOrders(db: any) {
+        const list = await db.select({ id: customers.id, name: customers.name }).from(customers).orderBy(asc(customers.id));
+        for (const c of list) {
+          c.orders = await db.select({ id: orders.id, total: orders.total }).from(orders).where(eq(orders.customerId, c.id));
+        }
+        return list;
+      }
+    solution: |
+      import { asc, desc, eq, relations } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const customers = pgTable('customers', {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      });
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull().references(() => customers.id),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export const customersRelations = relations(customers, ({ many }) => ({
+        orders: many(orders),
+      }));
+      export const ordersRelations = relations(orders, ({ one }) => ({
+        customer: one(customers, { fields: [orders.customerId], references: [customers.id] }),
+      }));
+
+      export async function customersWithOrders(db: any) {
+        return db.query.customers.findMany({
+          columns: { id: true, name: true },
+          orderBy: [asc(customers.id)],
+          with: {
+            orders: {
+              columns: { id: true, total: true },
+              where: eq(orders.status, 'paid'),
+              orderBy: [desc(orders.createdAt), desc(orders.id)],
+            },
+          },
+        });
+      }
+    tests: *dzadv
+  - id: dza-n1-quiz
+    order: 6
+    type: quiz
+    title: Скільки запитів
+    difficulty: 3
+    prompt: "Скільки SQL-запитів виконає `db.query.customers.findMany({ with: { orders: { with: { items: true } } } })` у Drizzle для PostgreSQL?"
+    options: ["1", "3", "1 + кількість клієнтів", "1 + клієнти + замовлення"]
+    answer: [0]
+    explanation: Реляційні запити Drizzle для PostgreSQL збираються в один SQL з підзапитами і JSON-агрегацією.
+  - id: dza-upsert
+    variants: [{"restockMany":"upsertStock","inventory":"stock"},{"restockMany":"mergeInventory","inventory":"warehouse"}]
+    order: 7
+    type: code
+    language: ts
+    title: Upsert залишків
+    difficulty: 3
+    prompt: |
+      `restockMany(db, items)` одним запитом додає `qty` до наявного залишку артикулу або створює новий рядок.
+      Поверніть `[{ sku, stock }]`, відсортовані за `sku`. Використайте `onConflictDoUpdate` і ``sql`excluded.stock` ``.
+    starter: |
+      import { eq, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const inventory = pgTable('inventory', {
+        sku: text().primaryKey(),
+        stock: integer().notNull(),
+      });
+
+      export async function restockMany(db: any, items: { sku: string; qty: number }[]) {
+        const out = [];
+        for (const item of items) {
+          const [row] = await db.select().from(inventory).where(eq(inventory.sku, item.sku));
+          if (row) out.push(...(await db.update(inventory).set({ stock: row.stock + item.qty }).where(eq(inventory.sku, item.sku)).returning()));
+          else out.push(...(await db.insert(inventory).values({ sku: item.sku, stock: item.qty }).returning()));
+        }
+        return out;
+      }
+    solution: |
+      import { eq, sql } from 'drizzle-orm';
+      import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+
+      export const inventory = pgTable('inventory', {
+        sku: text().primaryKey(),
+        stock: integer().notNull(),
+      });
+
+      export async function restockMany(db: any, items: { sku: string; qty: number }[]) {
+        const rows = await db
+          .insert(inventory)
+          .values(items.map((i) => ({ sku: i.sku, stock: i.qty })))
+          .onConflictDoUpdate({ target: inventory.sku, set: { stock: sql`${inventory.stock} + excluded.stock` } })
+          .returning({ sku: inventory.sku, stock: inventory.stock });
+        return rows.sort((a: { sku: string }, b: { sku: string }) => a.sku.localeCompare(b.sku));
+      }
+    tests: *dzadv
+  - id: dza-window
+    variants: [{"latestPaidOrders":"lastPaidPerCustomer"},{"latestPaidOrders":"newestPaidOrders"}]
+    order: 8
+    type: code
+    language: ts
+    title: Підзапит з віконною функцією
+    difficulty: 4
+    prompt: |
+      `latestPaidOrders(db)` → `[{ customerId, orderId }]` — останнє **оплачене** замовлення кожного клієнта (за `createdAt`, при рівності — більший `id`), за зростанням `customerId`.
+      Зробіть підзапит `ranked` з полем ``sql<number>`row_number() over (...)`.as('rn')`` і виберіть рядки з `rn = 1`.
+    starter: |
+      import { asc, desc, eq, max, sql } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull(),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function latestPaidOrders(db: any) {
+        return db
+          .select({ customerId: orders.customerId, orderId: max(orders.id) })
+          .from(orders)
+          .groupBy(orders.customerId)
+          .orderBy(asc(orders.customerId));
+      }
+    solution: |
+      import { and, asc, desc, eq, max, sql } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull(),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      export async function latestPaidOrders(db: any) {
+        const ranked = db
+          .select({
+            id: orders.id,
+            customerId: orders.customerId,
+            rn: sql<number>`row_number() over (partition by ${orders.customerId} order by ${orders.createdAt} desc, ${orders.id} desc)`.as('rn'),
+          })
+          .from(orders)
+          .where(eq(orders.status, 'paid'))
+          .as('ranked');
+
+        return db
+          .select({ customerId: ranked.customerId, orderId: ranked.id })
+          .from(ranked)
+          .where(eq(ranked.rn, 1))
+          .orderBy(asc(ranked.customerId));
+      }
+    tests: *dzadv
+  - id: dza-keyset
+    variants: [{"listOrders":"pageOfOrders"},{"listOrders":"ordersPage"}]
+    order: 9
+    type: code
+    language: ts
+    title: Курсорна пагінація
+    difficulty: 4
+    prompt: |
+      `listOrders(db, { cursor?, limit })` → `{ items, nextCursor }`:
+      - `items` — замовлення (`id`, `createdAt`) від нових до старих (`createdAt desc, id desc`), не більше `limit`;
+      - якщо є `cursor` (`{ createdAt, id }`), повернути лише ті, що йдуть **після** нього в цьому порядку;
+      - `nextCursor` — `{ createdAt, id }` останнього елемента, якщо отримано рівно `limit` елементів, інакше `null`.
+      Без `offset`.
+    starter: |
+      import { and, desc, eq, lt, or } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull(),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      type Cursor = { createdAt: Date; id: number };
+
+      export async function listOrders(db: any, { cursor, limit }: { cursor?: Cursor; limit: number }) {
+        const items = await db
+          .select({ id: orders.id, createdAt: orders.createdAt })
+          .from(orders)
+          .orderBy(desc(orders.createdAt))
+          .limit(limit);
+        return { items, nextCursor: null };
+      }
+    solution: |
+      import { and, desc, eq, lt, or } from 'drizzle-orm';
+      import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+
+      export const orders = pgTable('orders', {
+        id: integer().primaryKey(),
+        customerId: integer('customer_id').notNull(),
+        total: integer().notNull(),
+        status: text().notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+      });
+
+      type Cursor = { createdAt: Date; id: number };
+
+      export async function listOrders(db: any, { cursor, limit }: { cursor?: Cursor; limit: number }) {
+        const items: Cursor[] = await db
+          .select({ id: orders.id, createdAt: orders.createdAt })
+          .from(orders)
+          .where(
+            cursor
+              ? or(lt(orders.createdAt, cursor.createdAt), and(eq(orders.createdAt, cursor.createdAt), lt(orders.id, cursor.id)))
+              : undefined,
+          )
+          .orderBy(desc(orders.createdAt), desc(orders.id))
+          .limit(limit);
+        const last = items.at(-1);
+        return { items, nextCursor: items.length === limit && last ? { createdAt: last.createdAt, id: last.id } : null };
+      }
+    tests: *dzadv
+  - id: dza-in-project
+    order: 10
+    type: open
+    title: Запити Drizzle у своєму проєкті
+    difficulty: 4
+    prompt: Перегляньте доступ до даних у своєму проєкті.
+    checklist:
+      - Ендпоінти з вкладеними списками використовують db.query з with і не мають N+1
+      - Числа з sum/avg приводяться до number через mapWith
+      - Списки в API використовують курсорну пагінацію замість offset

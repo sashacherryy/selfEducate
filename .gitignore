@@ -1,0 +1,16 @@
+node_modules/
+.learn-data/
+coverage/
+*.log
+.DS_Store
+.data/
+dist/
+.next/
+next-env.d.ts
+test-results/
+playwright-report/
+*.tsbuildinfo
+apps/web/public/sandbox/
+.env
+.env.*
+!.env.example
